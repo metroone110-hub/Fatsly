@@ -219,6 +219,79 @@ const zipHoodieCollection: Product[] = HOODIE_COLORWAYS.map((variant, idx) => {
   };
 });
 
+// New Tank Top (Débardeurs) Collection — Blanc & Noir separated studio shots
+const tankTopCollection: Product[] = [
+  {
+    id: 'fatsly-debardeur-noir',
+    slug: 'debardeur-fatsly-noir',
+    nameFr: 'Débardeur FATSLY — Noir',
+    nameEn: 'FATSLY Tank Top — Black',
+    category: 'debardeurs',
+    gender: 'unisexe',
+    priceFcfa: 18000,
+    descriptionFr:
+      'Débardeur structuré en coton peigné doux 240g/m², coupe athlétique streetwear, col côtelé renforcé et logo F FATSLY haute densité sur la poitrine.',
+    descriptionEn:
+      'Structured 240gsm combed cotton tank top, athletic streetwear fit, reinforced ribbed neckline, and high-density F FATSLY chest logo.',
+    fabricCareFr: '100% Coton peigné 240g/m². Lavage à 30°C sur l’envers.',
+    fabricCareEn: '100% Combed cotton 240gsm. Machine wash 30°C inside out.',
+    colors: [
+      { nameFr: 'Noir Profond', nameEn: 'Deep Black', hex: '#0A0A0A' },
+      { nameFr: 'Blanc Optique', nameEn: 'Optic White', hex: '#FFFFFF' },
+    ],
+    images: [
+      '/assets/products/debardeur-noir.png',
+      '/assets/products/debardeur-blanc.png',
+    ],
+    visualType: 'photo',
+    available: false,
+    sizeStock: { ...CLOTHING_STOCK_ZERO },
+    featured: true,
+    isNew: true,
+    accentColor: '#0A0A0A',
+    reviews: [
+      {
+        id: 'rev-tank-noir',
+        author: 'Franck B.',
+        rating: 5,
+        comment: 'Coupe super propre, le col tient parfaitement même après lavage.',
+        date: '2026-12-14',
+        verified: true,
+      },
+    ],
+  },
+  {
+    id: 'fatsly-debardeur-blanc',
+    slug: 'debardeur-fatsly-blanc',
+    nameFr: 'Débardeur FATSLY — Blanc',
+    nameEn: 'FATSLY Tank Top — White',
+    category: 'debardeurs',
+    gender: 'unisexe',
+    priceFcfa: 18000,
+    descriptionFr:
+      'Débardeur blanc optique en coton peigné épais 240g/m², étiquette tissée intérieure FATSLY et logo F contrasté noir sur la poitrine.',
+    descriptionEn:
+      'Optic white heavyweight 240gsm combed cotton tank top, woven FATSLY neck label, and high-contrast black chest logo.',
+    fabricCareFr: '100% Coton peigné 240g/m². Lavage à 30°C sur l’envers.',
+    fabricCareEn: '100% Combed cotton 240gsm. Machine wash 30°C inside out.',
+    colors: [
+      { nameFr: 'Blanc Optique', nameEn: 'Optic White', hex: '#FFFFFF' },
+      { nameFr: 'Noir Profond', nameEn: 'Deep Black', hex: '#0A0A0A' },
+    ],
+    images: [
+      '/assets/products/debardeur-blanc.png',
+      '/assets/products/debardeur-noir.png',
+    ],
+    visualType: 'photo',
+    available: false,
+    sizeStock: { ...CLOTHING_STOCK_ZERO },
+    featured: false,
+    isNew: true,
+    accentColor: '#0A0A0A',
+    reviews: [],
+  },
+];
+
 // Additional flagship garments with cleanly separated photos
 const extraApparel: Product[] = [
   {
@@ -372,6 +445,7 @@ const accessoriesAndTestItems: Product[] = [
 
 export const INITIAL_PRODUCTS: Product[] = [
   ...zipHoodieCollection,
+  ...tankTopCollection,
   ...extraApparel,
   ...zodiacApparel,
   ...accessoriesAndTestItems,

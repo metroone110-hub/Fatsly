@@ -3,6 +3,7 @@ export type Currency = 'FCFA' | 'EUR' | 'USD';
 
 export type ProductCategory =
   | 't-shirts'
+  | 'debardeurs'
   | 'manches-longues'
   | 'sweats'
   | 'pantalons'

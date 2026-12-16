@@ -198,8 +198,8 @@ export function HomeSections() {
 
   // Curated 4 non-redundant pieces for the Studio Selection grid
   const curatedIds = [
+    'fatsly-debardeur-noir',
     'fatsly-belier',
-    'fatsly-taureau',
     'fatsly-scorpion',
     'fatsly-cap-00',
   ];

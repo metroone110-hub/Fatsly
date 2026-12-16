@@ -264,6 +264,11 @@ export function Header() {
                       </Link>
                     </li>
                     <li>
+                      <Link href="/collection?category=debardeurs" onClick={() => setMegaMenuOpen(false)} className="hover:text-[#E10600] transition-colors">
+                        Débardeurs
+                      </Link>
+                    </li>
+                    <li>
                       <Link href="/collection?category=manches-longues" onClick={() => setMegaMenuOpen(false)} className="hover:text-[#E10600] transition-colors">
                         Manches Longues
                       </Link>

@@ -165,7 +165,7 @@ function safeJsonParse<T>(raw: unknown, fallback: T): T {
   }
 }
 
-const CATALOG_VERSION = 'v4-hoodie-3d-gemeaux';
+const CATALOG_VERSION = 'v5-debardeurs';
 
 function mergeCatalogSeed(existingProducts: Product[]): Product[] {
   const existingMap = new Map(existingProducts.map((p) => [p.id, p]));

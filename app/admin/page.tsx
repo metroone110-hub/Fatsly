@@ -459,6 +459,7 @@ export default function AdminPage() {
                 className="h-11 px-3 border border-neutral-300 bg-white text-sm"
               >
                 <option value="t-shirts">T-Shirts</option>
+                <option value="debardeurs">Débardeurs</option>
                 <option value="manches-longues">Manches Longues</option>
                 <option value="sweats">Sweats</option>
                 <option value="pantalons">Pantalons</option>

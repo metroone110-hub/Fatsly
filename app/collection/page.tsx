@@ -24,7 +24,7 @@ function CollectionContent() {
   const [onlyAvailable, setOnlyAvailable] = useState<boolean>(false);
   const [maxPrice, setMaxPrice] = useState<number>(60000);
   const [sortBy, setSortBy] = useState<'featured' | 'price-asc' | 'price-desc'>('featured');
-  const [visibleCount, setVisibleCount] = useState<number>(9);
+  const [visibleCount, setVisibleCount] = useState<number>(12);
   const [filtersOpen, setFiltersOpen] = useState<boolean>(false);
 
   const filtered = useMemo(() => {
@@ -60,6 +60,7 @@ function CollectionContent() {
   const categories = [
     { id: 'all', label: 'Tout' },
     { id: 't-shirts', label: 'T-Shirts' },
+    { id: 'debardeurs', label: 'Débardeurs' },
     { id: 'manches-longues', label: 'Manches Longues' },
     { id: 'sweats', label: 'Sweats & Capuches' },
     { id: 'pantalons', label: 'Pantalons' },
