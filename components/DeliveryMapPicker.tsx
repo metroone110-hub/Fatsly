@@ -10,7 +10,11 @@ import {
   useMapsLibrary,
 } from '@vis.gl/react-google-maps';
 import { LocateFixed, MapPin, Search } from 'lucide-react';
-import { reportGmpQuotaExceeded, useGoogleMapsConfig } from './GoogleMapsWrapper';
+import {
+  GoogleMapsSdkScope,
+  reportGmpQuotaExceeded,
+  useGoogleMapsConfig,
+} from './GoogleMapsWrapper';
 import { ShippingCoordinates } from '@/lib/types';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
@@ -140,12 +144,11 @@ function usePlaceAutocomplete(inputString: string) {
   };
 }
 
-export function DeliveryMapPicker({
+function DeliveryMapPickerInner({
   locale,
   selectedCoordinates,
   onSelectLocation,
 }: DeliveryMapPickerProps) {
-  const { mapsApiKey, mapsReady } = useGoogleMapsConfig();
   const [pinPos, setPinPos] = useState<{ lat: number; lng: number }>(
     selectedCoordinates ? { lat: selectedCoordinates.lat, lng: selectedCoordinates.lng } : ABIDJAN_DEFAULT
   );
@@ -298,28 +301,6 @@ export function DeliveryMapPicker({
     );
   };
 
-  if (!mapsReady) {
-    return (
-      <div className="border border-neutral-200 bg-[#F7F7F7] p-6 text-xs text-neutral-500">
-        Chargement de Google Maps...
-      </div>
-    );
-  }
-
-  if (!mapsApiKey) {
-    return (
-      <div className="border border-neutral-200 bg-[#F7F7F7] p-5 text-xs text-neutral-600 space-y-2">
-        <p className="font-bold text-[#0A0A0A] uppercase tracking-wider">
-          Carte Google Maps non active
-        </p>
-        <p>
-          Ajoutez votre clé Google Maps Platform (`NEXT_PUBLIC_GOOGLE_MAPS_API_KEY`) pour activer
-          la sélection de repère sur carte.
-        </p>
-      </div>
-    );
-  }
-
   return (
     <div className="border border-neutral-200 bg-[#F7F7F7] p-4 space-y-3">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -431,5 +412,37 @@ export function DeliveryMapPicker({
         )}
       </p>
     </div>
+  );
+}
+
+export function DeliveryMapPicker(props: DeliveryMapPickerProps) {
+  const { mapsApiKey, mapsReady } = useGoogleMapsConfig();
+
+  if (!mapsReady) {
+    return (
+      <div className="border border-neutral-200 bg-[#F7F7F7] p-6 text-xs text-neutral-500">
+        Chargement de Google Maps...
+      </div>
+    );
+  }
+
+  if (!mapsApiKey) {
+    return (
+      <div className="border border-neutral-200 bg-[#F7F7F7] p-5 text-xs text-neutral-600 space-y-2">
+        <p className="font-bold text-[#0A0A0A] uppercase tracking-wider">
+          Carte Google Maps non active
+        </p>
+        <p>
+          Ajoutez votre clé Google Maps Platform (`NEXT_PUBLIC_GOOGLE_MAPS_API_KEY`) pour activer
+          la sélection de repère sur carte.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <GoogleMapsSdkScope>
+      <DeliveryMapPickerInner {...props} />
+    </GoogleMapsSdkScope>
   );
 }

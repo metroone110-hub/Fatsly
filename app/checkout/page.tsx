@@ -35,7 +35,7 @@ export default function CheckoutPage() {
   const [commune, setCommune] = useState('Cocody');
   const [street, setStreet] = useState('');
   const [notes, setNotes] = useState('');
-  const [showMapPicker, setShowMapPicker] = useState(false);
+  const [showMapPicker, setShowMapPicker] = useState(true);
   const [coordinates, setCoordinates] = useState<ShippingCoordinates | undefined>(undefined);
   const [turnstileToken, setTurnstileToken] = useState('');
 

@@ -55,6 +55,7 @@ export function Header() {
     { href: '/collection?gender=homme', label: t.nav.men },
     { href: '/collection?gender=femme', label: t.nav.women },
     { href: '/collection?category=accessoires', label: t.nav.accessories },
+    { href: '/contact', label: 'Showroom' },
     { href: '/a-propos', label: t.nav.about },
   ];
 

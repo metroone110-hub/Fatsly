@@ -14,6 +14,7 @@ import {
   Check,
   Image as ImageIcon,
   Layers,
+  MapPin,
   Pause,
   Play,
   ShieldCheck,
@@ -24,6 +25,7 @@ import { formatPrice, getT } from '@/lib/i18n';
 import { ZODIAC_SIGNS } from '@/lib/zodiac-data';
 import { HOODIE_3D_MODEL_URL } from '@/lib/catalog-data';
 import { ProductCard } from './ProductCard';
+import { StudioShowroomMap } from './StudioShowroomMap';
 import { TurnstileWidget } from './TurnstileWidget';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
@@ -675,6 +677,48 @@ export function HomeSections() {
           {curatedSelection.map((product, idx) => (
             <ProductCard key={product.id} product={product} priority={idx === 0} />
           ))}
+        </div>
+      </section>
+
+      {/* 6B. SHOWROOM ABIDJAN & CARTE GOOGLE MAPS */}
+      <section className="max-w-[1440px] mx-auto px-5 sm:px-8 lg:px-10 pb-16 lg:pb-24">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center border-t border-neutral-200 pt-14">
+          <div className="lg:col-span-5 space-y-5">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#E10600]">
+                05 · Showroom & Point de retrait
+              </p>
+              <h2 className="font-display text-2xl sm:text-4xl font-extrabold uppercase tracking-tight mt-1">
+                FATSLY Studio Abidjan
+              </h2>
+            </div>
+
+            <p className="text-sm text-neutral-600 leading-relaxed">
+              Retirez vos pièces directement à notre atelier de Cocody Riviera ou pointez votre
+              adresse exacte sur Google Maps lors de la commande pour une livraison express 24–48h.
+            </p>
+
+            <div className="p-4 bg-[#F7F7F7] border border-neutral-200 space-y-2 text-xs">
+              <p className="font-bold uppercase tracking-wider flex items-center gap-2 text-[#0A0A0A]">
+                <MapPin className="h-4 w-4 text-[#E10600]" />
+                <span>Cocody Riviera, Abidjan, Côte d’Ivoire</span>
+              </p>
+              <p className="text-neutral-600">Lun – Sam : 09h30 – 19h00 · Livraison CI & diaspora</p>
+            </div>
+
+            <div className="flex flex-wrap gap-3 pt-1">
+              <Button asChild size="lg">
+                <Link href="/contact">Voir le studio & contacter</Link>
+              </Button>
+              <Button asChild variant="outline" size="lg">
+                <Link href="/collection">Explorer le drop</Link>
+              </Button>
+            </div>
+          </div>
+
+          <div className="lg:col-span-7">
+            <StudioShowroomMap />
+          </div>
         </div>
       </section>
 

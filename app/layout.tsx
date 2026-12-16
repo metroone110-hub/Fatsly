@@ -40,12 +40,18 @@ export default function RootLayout({
 }: {
   children: React.ReactNode;
 }) {
+  const serverMapsApiKey =
+    process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY?.trim() ||
+    process.env.VITE_GOOGLE_MAPS_API_KEY?.trim() ||
+    process.env.GOOGLE_MAPS_API_KEY?.trim() ||
+    '';
+
   return (
     <html lang="fr">
       <body suppressHydrationWarning className="min-h-screen flex flex-col bg-white text-[#0A0A0A]">
         <ErrorBoundary>
           <StoreProvider>
-            <GoogleMapsProvider>
+            <GoogleMapsProvider initialMapsApiKey={serverMapsApiKey}>
               <FatslyPreloader />
               <SmoothScrollProvider>
                 <CustomCursor />

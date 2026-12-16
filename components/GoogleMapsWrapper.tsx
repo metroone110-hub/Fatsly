@@ -1,7 +1,7 @@
 'use client';
 
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { APIProvider } from '@vis.gl/react-google-maps';
+import { APIProvider, APIProviderContext } from '@vis.gl/react-google-maps';
 import { useStore } from '@/lib/store-context';
 
 interface GoogleMapsConfigContextValue {
@@ -46,10 +46,15 @@ function installGlobalGmpQuotaListeners() {
   };
 }
 
-export function GoogleMapsProvider({ children }: { children: React.ReactNode }) {
-  const { locale } = useStore();
-  const [mapsApiKey, setMapsApiKey] = useState<string>('');
-  const [mapsReady, setMapsReady] = useState(false);
+export function GoogleMapsProvider({
+  children,
+  initialMapsApiKey = '',
+}: {
+  children: React.ReactNode;
+  initialMapsApiKey?: string;
+}) {
+  const [mapsApiKey, setMapsApiKey] = useState<string>(initialMapsApiKey);
+  const [mapsReady, setMapsReady] = useState<boolean>(Boolean(initialMapsApiKey));
   const [quotaExceeded, setQuotaExceeded] = useState(false);
 
   useEffect(() => {
@@ -61,6 +66,7 @@ export function GoogleMapsProvider({ children }: { children: React.ReactNode }) 
   }, []);
 
   useEffect(() => {
+    if (initialMapsApiKey) return;
     let active = true;
     fetch('/api/public-config', { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : null))
@@ -76,7 +82,7 @@ export function GoogleMapsProvider({ children }: { children: React.ReactNode }) 
     return () => {
       active = false;
     };
-  }, []);
+  }, [initialMapsApiKey]);
 
   const banner = quotaExceeded ? (
     <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
@@ -98,17 +104,27 @@ export function GoogleMapsProvider({ children }: { children: React.ReactNode }) 
   return (
     <GoogleMapsConfigContext.Provider value={{ mapsApiKey, mapsReady, quotaExceeded }}>
       {banner}
-      {mapsApiKey ? (
-        <APIProvider
-          apiKey={mapsApiKey}
-          language={locale === 'en' ? 'en' : 'fr'}
-          region="CI"
-        >
-          {children}
-        </APIProvider>
-      ) : (
-        children
-      )}
+      {children}
     </GoogleMapsConfigContext.Provider>
+  );
+}
+
+export function GoogleMapsSdkScope({ children }: { children: React.ReactNode }) {
+  const { mapsApiKey } = useGoogleMapsConfig();
+  const { locale } = useStore();
+  const existingProvider = useContext(APIProviderContext);
+
+  if (existingProvider || !mapsApiKey) {
+    return <>{children}</>;
+  }
+
+  return (
+    <APIProvider
+      apiKey={mapsApiKey}
+      language={locale === 'en' ? 'en' : 'fr'}
+      region="CI"
+    >
+      {children}
+    </APIProvider>
   );
 }
