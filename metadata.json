@@ -1,0 +1,6 @@
+{
+  "name": "FATSLY",
+  "description": "FATSLY — Collection Zodiaque Streetwear. Douze signes. Une identité. Coton épais, coupe oversize, livraison partout en Côte d'Ivoire et à l'international.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

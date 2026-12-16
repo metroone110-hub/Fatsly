@@ -1,0 +1,65 @@
+import type { Metadata } from 'next';
+import { Toaster } from 'sonner';
+import './globals.css';
+import { StoreProvider } from '@/lib/store-context';
+import { SmoothScrollProvider } from '@/components/SmoothScrollProvider';
+import { CustomCursor } from '@/components/CustomCursor';
+import { Header } from '@/components/Header';
+import { CartDrawer } from '@/components/CartDrawer';
+import { SearchOverlay } from '@/components/SearchOverlay';
+import { Footer } from '@/components/Footer';
+import { CookieBanner } from '@/components/CookieBanner';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { FatslyPreloader } from '@/components/FatslyPreloader';
+
+export const metadata: Metadata = {
+  title: {
+    default: 'FATSLY — Collection Zodiaque Streetwear | Douze Signes. Une Identité.',
+    template: '%s | FATSLY',
+  },
+  description:
+    'FATSLY — Collection Zodiaque Streetwear. Douze signes. Une identité. Coton épais, coupe oversize, livraison partout en Côte d’Ivoire et à l’international.',
+  openGraph: {
+    title: 'FATSLY — Collection Zodiaque Streetwear',
+    description:
+      'Porte ton signe. Coton épais 280g, coupe oversize. Collection officielle des 12 signes du zodiaque.',
+    type: 'website',
+    locale: 'fr_FR',
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'FATSLY — Collection Zodiaque Streetwear',
+    description:
+      'Douze signes. Une identité. Coton épais, coupe oversize.',
+  },
+};
+
+export default function RootLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  return (
+    <html lang="fr">
+      <body suppressHydrationWarning className="min-h-screen flex flex-col bg-white text-[#0A0A0A]">
+        <ErrorBoundary>
+          <StoreProvider>
+            <FatslyPreloader />
+            <SmoothScrollProvider>
+              <CustomCursor />
+              <Header />
+              <main className="flex-1 pt-12 sm:pt-24 pb-16 md:pb-0">
+                {children}
+              </main>
+              <Footer />
+              <CartDrawer />
+              <SearchOverlay />
+              <CookieBanner />
+              <Toaster position="bottom-right" richColors />
+            </SmoothScrollProvider>
+          </StoreProvider>
+        </ErrorBoundary>
+      </body>
+    </html>
+  );
+}
