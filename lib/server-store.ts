@@ -165,7 +165,7 @@ function safeJsonParse<T>(raw: unknown, fallback: T): T {
   }
 }
 
-const CATALOG_VERSION = 'v3-hoodie-3d';
+const CATALOG_VERSION = 'v4-hoodie-3d-gemeaux';
 
 function mergeCatalogSeed(existingProducts: Product[]): Product[] {
   const existingMap = new Map(existingProducts.map((p) => [p.id, p]));
@@ -179,7 +179,7 @@ function mergeCatalogSeed(existingProducts: Product[]): Product[] {
       available: prev.available,
       sizeStock: prev.sizeStock,
       priceFcfa: prev.priceFcfa,
-      modelUrl: prev.modelUrl ?? seedProd.modelUrl,
+      modelUrl: seedProd.modelUrl ?? prev.modelUrl,
     };
   });
 

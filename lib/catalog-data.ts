@@ -124,7 +124,7 @@ const zodiacApparel: Product[] = ZODIAC_SIGNS.map((sign, index) => {
 
 // New Zip-Up Hoodie Collection (Noir, Blanc, Vert, Marron, Rose + Crème)
 export const HOODIE_3D_MODEL_URL =
-  'https://pub-48765371e5c74b95803e9a0359b5c404.r2.dev/FATSLY_hoodie_interactive_3D.glb';
+  'https://pub-48765371e5c74b95803e9a0359b5c404.r2.dev/FATSLY_GEMEAUX_ZIP_HOODIE_3D.glb';
 
 const HOODIE_COLORWAYS = [
   {
