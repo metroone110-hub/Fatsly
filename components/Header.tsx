@@ -30,6 +30,7 @@ export function Header() {
     setLocale,
     currency,
     setCurrency,
+    exchangeRates,
     announcement,
     announcementDismissed,
     dismissAnnouncement,
@@ -228,6 +229,11 @@ export function Header() {
                         </button>
                       ))}
                     </div>
+                    <p className="text-[10px] text-neutral-500 mt-2 tabular-nums">
+                      {exchangeRates.live ? 'Taux en direct : ' : 'Taux ref. : '}1 € ≈{' '}
+                      {Math.round(exchangeRates.fcfaPerEur)} FCFA · 1 $ ≈{' '}
+                      {Math.round(exchangeRates.fcfaPerUsd)} FCFA
+                    </p>
                   </div>
                 </div>
               )}

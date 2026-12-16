@@ -3,13 +3,15 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { CreditCard, Lock, Smartphone, Truck } from 'lucide-react';
+import { CreditCard, Lock, MapPin, Smartphone, Truck } from 'lucide-react';
 import { useStore } from '@/lib/store-context';
 import { formatPrice } from '@/lib/i18n';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { MobileMoneyProvider, PaymentMethod } from '@/lib/types';
+import { MobileMoneyProvider, PaymentMethod, ShippingCoordinates } from '@/lib/types';
 import { MobileMoneyBadge } from '@/components/PaymentLogos';
+import { DeliveryMapPicker } from '@/components/DeliveryMapPicker';
+import { TurnstileWidget } from '@/components/TurnstileWidget';
 import { toast } from 'sonner';
 
 export default function CheckoutPage() {
@@ -33,6 +35,9 @@ export default function CheckoutPage() {
   const [commune, setCommune] = useState('Cocody');
   const [street, setStreet] = useState('');
   const [notes, setNotes] = useState('');
+  const [showMapPicker, setShowMapPicker] = useState(false);
+  const [coordinates, setCoordinates] = useState<ShippingCoordinates | undefined>(undefined);
+  const [turnstileToken, setTurnstileToken] = useState('');
 
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('mobile_money');
   const [mobileProvider, setMobileProvider] = useState<MobileMoneyProvider>('wave');
@@ -86,7 +91,9 @@ export default function CheckoutPage() {
             commune,
             street,
             notes,
+            coordinates,
           },
+          turnstileToken: turnstileToken || undefined,
           createAccountPassword: createAccount ? accountPassword : undefined,
         }),
       });
@@ -155,9 +162,49 @@ export default function CheckoutPage() {
         <div className="lg:col-span-7 space-y-10">
           {/* 1. Coordonnées & Livraison */}
           <section className="space-y-4">
-            <h2 className="font-display text-lg font-extrabold uppercase border-b border-neutral-200 pb-2">
-              01. Adresse de livraison
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-200 pb-2">
+              <h2 className="font-display text-lg font-extrabold uppercase">
+                01. Adresse de livraison
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowMapPicker((v) => !v)}
+                className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider px-3 py-1.5 border border-[#0A0A0A] bg-white hover:bg-[#0A0A0A] hover:text-white transition-colors cursor-pointer"
+              >
+                <MapPin className="h-3.5 w-3.5 text-[#E10600]" />
+                <span>
+                  {showMapPicker
+                    ? 'Masquer la carte'
+                    : coordinates
+                      ? 'Repère GPS enregistré · Modifier'
+                      : 'Choisir sur Google Maps'}
+                </span>
+              </button>
+            </div>
+
+            {showMapPicker && (
+              <DeliveryMapPicker
+                locale={locale}
+                selectedCoordinates={coordinates}
+                onSelectLocation={(loc) => {
+                  setStreet(loc.street);
+                  if (loc.commune) setCommune(loc.commune);
+                  if (loc.city) setCity(loc.city);
+                  if (loc.country) {
+                    if (loc.country.toLowerCase().includes('ivoire') || loc.country.toLowerCase().includes('ivory')) {
+                      setCountry('Côte d’Ivoire');
+                    } else if (loc.country.toLowerCase().includes('sénégal') || loc.country.toLowerCase().includes('senegal')) {
+                      setCountry('Sénégal');
+                    } else if (loc.country.toLowerCase().includes('france')) {
+                      setCountry('France');
+                    } else {
+                      setCountry('Autre (International)');
+                    }
+                  }
+                  setCoordinates(loc.coordinates);
+                }}
+              />
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-neutral-600 mb-1.5">
@@ -446,6 +493,8 @@ export default function CheckoutPage() {
                 <span className="tabular-nums">{formatPrice(total, currency)}</span>
               </div>
             </div>
+
+            <TurnstileWidget onToken={setTurnstileToken} />
 
             <Button type="submit" disabled={submitting} size="lg" className="w-full">
               {submitting ? 'Traitement en cours...' : `Confirmer & Payer · ${formatPrice(total, currency)}`}

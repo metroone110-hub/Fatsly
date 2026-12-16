@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ZODIAC_SIGNS } from '@/lib/zodiac-data';
+import { TurnstileWidget } from '@/components/TurnstileWidget';
 import { toast } from 'sonner';
 
 export default function ConnexionPage() {
@@ -29,6 +30,8 @@ export default function ConnexionPage() {
   const [regSign, setRegSign] = useState('');
   const [acceptedTerms, setAcceptedTerms] = useState(false);
 
+  const [loginTurnstile, setLoginTurnstile] = useState('');
+  const [regTurnstile, setRegTurnstile] = useState('');
   const [loading, setLoading] = useState(false);
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -43,6 +46,7 @@ export default function ConnexionPage() {
           email: loginEmail,
           password: loginPassword,
           rememberMe,
+          turnstileToken: loginTurnstile || undefined,
         }),
       });
       const data = await res.json();
@@ -74,6 +78,7 @@ export default function ConnexionPage() {
           password: regPassword,
           zodiacSign: regSign || undefined,
           acceptedTerms,
+          turnstileToken: regTurnstile || undefined,
         }),
       });
       const data = await res.json();
@@ -215,6 +220,8 @@ export default function ConnexionPage() {
                   </button>
                 </div>
 
+                <TurnstileWidget onToken={setLoginTurnstile} compact />
+
                 <Button type="submit" disabled={loading} size="lg" className="w-full">
                   {loading ? 'Connexion...' : 'Se connecter'}
                 </Button>
@@ -311,6 +318,8 @@ export default function ConnexionPage() {
                   .
                 </span>
               </label>
+
+              <TurnstileWidget onToken={setRegTurnstile} compact />
 
               <Button type="submit" disabled={loading} size="lg" className="w-full">
                 {loading ? 'Création...' : 'Créer mon compte'}

@@ -161,6 +161,18 @@ const SCHEMA_STATEMENTS = [
     password_hash TEXT NOT NULL,
     created_at TEXT NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS product_reviews (
+    id TEXT PRIMARY KEY,
+    product_id TEXT NOT NULL,
+    author TEXT NOT NULL,
+    rating INTEGER NOT NULL,
+    comment TEXT NOT NULL,
+    photo_url TEXT,
+    order_tracking_code TEXT,
+    verified INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_reviews_product ON product_reviews(product_id)`,
 ];
 
 let schemaReadyPromise: Promise<void> | null = null;

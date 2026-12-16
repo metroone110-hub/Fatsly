@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import Stripe from 'stripe';
 import { getAuthenticatedUserId } from '@/lib/api-auth';
+import { sendOrderConfirmationEmail } from '@/lib/brevo';
+import { verifyTurnstileToken } from '@/lib/turnstile';
 import { hashPassword, readStore, sanitizeUser, signToken, writeStore } from '@/lib/server-store';
 import { setSecureSessionCookie, USER_COOKIE_NAME } from '@/lib/api-auth';
-import { CartItem, Order } from '@/lib/types';
+import { CartItem, Order, ShippingCoordinates } from '@/lib/types';
 
 export async function GET(req: NextRequest) {
   const validatePromo = req.nextUrl.searchParams.get('validatePromo');
@@ -57,6 +59,15 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   const body = await req.json();
+
+  const turnstileCheck = await verifyTurnstileToken(
+    body.turnstileToken,
+    req.headers.get('cf-connecting-ip') || req.headers.get('x-forwarded-for')
+  );
+  if (!turnstileCheck.ok) {
+    return NextResponse.json({ error: turnstileCheck.error }, { status: 403 });
+  }
+
   const store = await readStore();
 
   const itemsInput = Array.isArray(body.items) ? body.items : [];
@@ -185,6 +196,31 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  let coordinates: ShippingCoordinates | undefined;
+  if (
+    shipping.coordinates &&
+    typeof shipping.coordinates === 'object' &&
+    Number.isFinite(Number(shipping.coordinates.lat)) &&
+    Number.isFinite(Number(shipping.coordinates.lng))
+  ) {
+    const lat = Number(shipping.coordinates.lat);
+    const lng = Number(shipping.coordinates.lng);
+    if (lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+      coordinates = {
+        lat,
+        lng,
+        placeId:
+          typeof shipping.coordinates.placeId === 'string'
+            ? shipping.coordinates.placeId.slice(0, 120)
+            : undefined,
+        formattedAddress:
+          typeof shipping.coordinates.formattedAddress === 'string'
+            ? shipping.coordinates.formattedAddress.slice(0, 240)
+            : undefined,
+      };
+    }
+  }
+
   const newOrder: Order = {
     id: orderId,
     trackingCode,
@@ -201,6 +237,7 @@ export async function POST(req: NextRequest) {
       street: String(shipping.street).trim(),
       country,
       notes: shipping.notes ? String(shipping.notes).trim() : undefined,
+      coordinates,
     },
     items: validatedItems,
     subtotalFcfa,
@@ -261,11 +298,14 @@ export async function POST(req: NextRequest) {
   store.orders.unshift(newOrder);
   await writeStore(store);
 
+  const emailResult = await sendOrderConfirmationEmail(newOrder);
+
   const response = NextResponse.json(
     {
       order: newOrder,
       redirectUrl: stripeCheckoutUrl,
       createdUser: createdUserPayload,
+      emailSent: emailResult.sent,
     },
     { status: 201 }
   );

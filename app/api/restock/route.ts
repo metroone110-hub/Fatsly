@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { isAdminAuthenticated } from '@/lib/api-auth';
+import { verifyTurnstileToken } from '@/lib/turnstile';
 import { readStore, writeStore } from '@/lib/server-store';
 
 export async function GET() {
@@ -12,6 +13,14 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   const body = await req.json();
+  const turnstileCheck = await verifyTurnstileToken(
+    body.turnstileToken,
+    req.headers.get('cf-connecting-ip') || req.headers.get('x-forwarded-for')
+  );
+  if (!turnstileCheck.ok) {
+    return NextResponse.json({ error: turnstileCheck.error }, { status: 403 });
+  }
+
   const email = String(body.email || '').trim().toLowerCase();
   const productId = String(body.productId || '').trim();
   const size = String(body.size || 'L').trim();

@@ -509,6 +509,17 @@ export default function AdminPage() {
                 <p className="text-xs text-neutral-500">
                   {ord.items.map((i) => `${i.nameFr} (${i.size}×${i.quantity})`).join(', ')}
                 </p>
+                {ord.shippingAddress.coordinates && (
+                  <a
+                    href={`https://www.google.com/maps/search/?api=1&query=${ord.shippingAddress.coordinates.lat},${ord.shippingAddress.coordinates.lng}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-block text-[11px] font-semibold text-[#1F4FD8] underline"
+                  >
+                    Point GPS livreur : {ord.shippingAddress.coordinates.lat.toFixed(5)},{' '}
+                    {ord.shippingAddress.coordinates.lng.toFixed(5)}
+                  </a>
+                )}
               </div>
               <div className="flex items-center gap-4">
                 <span className="font-bold tabular-nums">

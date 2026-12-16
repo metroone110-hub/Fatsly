@@ -174,12 +174,19 @@ function mergeCatalogSeed(existingProducts: Product[]): Product[] {
   const mergedInitial = INITIAL_PRODUCTS.map((seedProd) => {
     const prev = existingMap.get(seedProd.id);
     if (!prev) return seedProd;
+    const prevReviews = Array.isArray(prev.reviews) ? prev.reviews : [];
+    const seedIdsInPrev = new Set(prevReviews.map((r) => r.id));
+    const mergedReviews = [
+      ...prevReviews,
+      ...(seedProd.reviews || []).filter((r) => !seedIdsInPrev.has(r.id)),
+    ];
     return {
       ...seedProd,
       available: prev.available,
       sizeStock: prev.sizeStock,
       priceFcfa: prev.priceFcfa,
       modelUrl: seedProd.modelUrl ?? prev.modelUrl,
+      reviews: mergedReviews,
     };
   });
 
@@ -251,6 +258,7 @@ async function readD1Store(): Promise<DatabaseState> {
     newsletterRows,
     settingRows,
     userRows,
+    reviewRows,
   ] = await Promise.all([
     d1Query<Record<string, unknown>>('SELECT * FROM products ORDER BY sort_order ASC', []),
     d1Query<Record<string, unknown>>('SELECT * FROM orders ORDER BY created_at DESC', []),
@@ -262,34 +270,67 @@ async function readD1Store(): Promise<DatabaseState> {
     ),
     d1Query<Record<string, unknown>>('SELECT key, value_json FROM site_settings', []),
     d1Query<Record<string, unknown>>('SELECT * FROM users ORDER BY created_at DESC', []),
+    d1Query<Record<string, unknown>>(
+      'SELECT * FROM product_reviews ORDER BY created_at DESC',
+      []
+    ).catch(() => [] as Record<string, unknown>[]),
   ]);
 
-  const products: Product[] = productRows.map((r) => ({
-    id: String(r.id),
-    slug: String(r.slug),
-    nameFr: String(r.name_fr),
-    nameEn: String(r.name_en),
-    category: String(r.category) as Product['category'],
-    gender: String(r.gender) as Product['gender'],
-    signSlug: r.sign_slug ? String(r.sign_slug) : undefined,
-    signNumber: r.sign_number ? String(r.sign_number) : undefined,
-    priceFcfa: Number(r.price_fcfa),
-    descriptionFr: String(r.description_fr),
-    descriptionEn: String(r.description_en),
-    fabricCareFr: String(r.fabric_care_fr),
-    fabricCareEn: String(r.fabric_care_en),
-    colors: safeJsonParse(r.colors_json, []),
-    images: safeJsonParse(r.images_json, []),
-    modelUrl: r.model_url ? String(r.model_url) : undefined,
-    visualType: (String(r.visual_type) === 'photo' ? 'photo' : 'studio-svg') as Product['visualType'],
-    available: Boolean(r.available),
-    sizeStock: safeJsonParse(r.size_stock_json, {}),
-    featured: Boolean(r.featured),
-    isNew: Boolean(r.is_new),
-    isTestItem: Boolean(r.is_test_item),
-    accentColor: (r.accent_color ? String(r.accent_color) : '#0A0A0A') as Product['accentColor'],
-    reviews: safeJsonParse(r.reviews_json, []),
-  }));
+  const reviewsByProduct = new Map<string, Product['reviews']>();
+  for (const rev of reviewRows) {
+    const pid = String(rev.product_id || '');
+    if (!pid) continue;
+    const list = reviewsByProduct.get(pid) || [];
+    list.push({
+      id: String(rev.id),
+      productId: pid,
+      author: String(rev.author),
+      rating: Math.max(1, Math.min(5, Number(rev.rating) || 5)),
+      comment: String(rev.comment),
+      photoUrl: rev.photo_url ? String(rev.photo_url) : undefined,
+      orderTrackingCode: rev.order_tracking_code ? String(rev.order_tracking_code) : undefined,
+      verified: Boolean(rev.verified),
+      date: String(rev.created_at),
+    });
+    reviewsByProduct.set(pid, list);
+  }
+
+  const products: Product[] = productRows.map((r) => {
+    const pid = String(r.id);
+    const jsonReviews = safeJsonParse<Product['reviews']>(r.reviews_json, []);
+    const tableReviews = reviewsByProduct.get(pid) || [];
+    const seen = new Set(tableReviews.map((tr) => tr.id));
+    const mergedReviews = [
+      ...tableReviews,
+      ...jsonReviews.filter((jr) => !seen.has(jr.id)),
+    ];
+    return {
+      id: pid,
+      slug: String(r.slug),
+      nameFr: String(r.name_fr),
+      nameEn: String(r.name_en),
+      category: String(r.category) as Product['category'],
+      gender: String(r.gender) as Product['gender'],
+      signSlug: r.sign_slug ? String(r.sign_slug) : undefined,
+      signNumber: r.sign_number ? String(r.sign_number) : undefined,
+      priceFcfa: Number(r.price_fcfa),
+      descriptionFr: String(r.description_fr),
+      descriptionEn: String(r.description_en),
+      fabricCareFr: String(r.fabric_care_fr),
+      fabricCareEn: String(r.fabric_care_en),
+      colors: safeJsonParse(r.colors_json, []),
+      images: safeJsonParse(r.images_json, []),
+      modelUrl: r.model_url ? String(r.model_url) : undefined,
+      visualType: (String(r.visual_type) === 'photo' ? 'photo' : 'studio-svg') as Product['visualType'],
+      available: Boolean(r.available),
+      sizeStock: safeJsonParse(r.size_stock_json, {}),
+      featured: Boolean(r.featured),
+      isNew: Boolean(r.is_new),
+      isTestItem: Boolean(r.is_test_item),
+      accentColor: (r.accent_color ? String(r.accent_color) : '#0A0A0A') as Product['accentColor'],
+      reviews: mergedReviews,
+    };
+  });
 
   const orders: Order[] = orderRows.map((r) => ({
     id: String(r.id),
@@ -447,6 +488,30 @@ async function writeD1Store(state: DatabaseState): Promise<void> {
           p.accentColor ?? '#0A0A0A',
           JSON.stringify(p.reviews || []),
           index,
+        ]
+      )
+    )
+  );
+
+  const allReviews = state.products.flatMap((p) =>
+    (p.reviews || []).map((rev) => ({ productId: p.id, rev }))
+  );
+  await Promise.all(
+    allReviews.map(({ productId, rev }) =>
+      d1Query(
+        `INSERT OR REPLACE INTO product_reviews (
+          id, product_id, author, rating, comment, photo_url, order_tracking_code, verified, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          rev.id,
+          productId,
+          rev.author,
+          rev.rating,
+          rev.comment,
+          rev.photoUrl ?? null,
+          rev.orderTrackingCode ?? null,
+          rev.verified ? 1 : 0,
+          rev.date || new Date().toISOString(),
         ]
       )
     )

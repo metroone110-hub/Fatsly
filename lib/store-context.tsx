@@ -4,6 +4,7 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import { onAuthStateChanged } from 'firebase/auth';
 import { INITIAL_PRODUCTS } from './catalog-data';
 import { auth, syncFirebaseUserProfile } from './firebase';
+import { ExchangeRatesSnapshot, setLiveExchangeRates } from './i18n';
 import { CartItem, Currency, Locale, Product, UserProfile } from './types';
 
 interface AnnouncementState {
@@ -17,6 +18,7 @@ interface StoreContextValue {
   setLocale: (loc: Locale) => void;
   currency: Currency;
   setCurrency: (cur: Currency) => void;
+  exchangeRates: ExchangeRatesSnapshot;
   products: Product[];
   refreshProducts: () => Promise<void>;
   announcement: AnnouncementState;
@@ -50,6 +52,11 @@ const StoreContext = createContext<StoreContextValue | null>(null);
 export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [locale, setLocaleState] = useState<Locale>('fr');
   const [currency, setCurrencyState] = useState<Currency>('FCFA');
+  const [exchangeRates, setExchangeRates] = useState<ExchangeRatesSnapshot>({
+    fcfaPerEur: 655.957,
+    fcfaPerUsd: 605,
+    live: false,
+  });
   const [products, setProducts] = useState<Product[]>(INITIAL_PRODUCTS);
   const [announcement, setAnnouncement] = useState<AnnouncementState>({
     textFr: 'Livraison partout en Côte d’Ivoire',
@@ -158,6 +165,21 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       }
       setHydrated(true);
       void refreshProducts();
+      void fetch('/api/rates', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (data && typeof data.fcfaPerEur === 'number' && typeof data.fcfaPerUsd === 'number') {
+            const snap: ExchangeRatesSnapshot = {
+              fcfaPerEur: data.fcfaPerEur,
+              fcfaPerUsd: data.fcfaPerUsd,
+              updatedAt: data.updatedAt,
+              live: Boolean(data.live),
+            };
+            setLiveExchangeRates(snap);
+            setExchangeRates(snap);
+          }
+        })
+        .catch(() => {});
     });
   }, [refreshProducts]);
 
@@ -289,6 +311,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         setLocale,
         currency,
         setCurrency,
+        exchangeRates,
         products,
         refreshProducts,
         announcement,

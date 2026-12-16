@@ -42,11 +42,14 @@ export interface ProductColor {
 
 export interface ProductReview {
   id: string;
+  productId?: string;
   author: string;
   rating: number;
   comment: string;
   date: string;
   verified: boolean;
+  photoUrl?: string;
+  orderTrackingCode?: string;
 }
 
 export interface Product {
@@ -91,6 +94,13 @@ export interface CartItem {
   accentColor?: string;
 }
 
+export interface ShippingCoordinates {
+  lat: number;
+  lng: number;
+  placeId?: string;
+  formattedAddress?: string;
+}
+
 export interface ShippingAddress {
   fullName: string;
   email: string;
@@ -100,6 +110,7 @@ export interface ShippingAddress {
   street: string;
   country: string;
   notes?: string;
+  coordinates?: ShippingCoordinates;
 }
 
 export interface Order {

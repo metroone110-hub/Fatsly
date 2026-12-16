@@ -13,6 +13,7 @@ import {
   verifyPassword,
   writeStore,
 } from '@/lib/server-store';
+import { verifyTurnstileToken } from '@/lib/turnstile';
 import { createServerSupabase, isSupabaseServerConfigured } from '@/lib/supabase/server';
 
 export async function GET() {
@@ -72,6 +73,13 @@ export async function POST(req: NextRequest) {
   }
 
   if (action === 'register') {
+    const turnstileCheck = await verifyTurnstileToken(
+      body.turnstileToken,
+      req.headers.get('cf-connecting-ip') || req.headers.get('x-forwarded-for')
+    );
+    if (!turnstileCheck.ok) {
+      return NextResponse.json({ error: turnstileCheck.error }, { status: 403 });
+    }
     const email = String(body.email || '').trim().toLowerCase();
     const password = String(body.password || '');
     const fullName = String(body.fullName || '').trim();
@@ -115,6 +123,13 @@ export async function POST(req: NextRequest) {
   }
 
   if (action === 'login') {
+    const turnstileCheck = await verifyTurnstileToken(
+      body.turnstileToken,
+      req.headers.get('cf-connecting-ip') || req.headers.get('x-forwarded-for')
+    );
+    if (!turnstileCheck.ok) {
+      return NextResponse.json({ error: turnstileCheck.error }, { status: 403 });
+    }
     const email = String(body.email || '').trim().toLowerCase();
     const password = String(body.password || '');
     const rememberMe = Boolean(body.rememberMe);

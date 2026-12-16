@@ -8,6 +8,7 @@ import {
   setSecureSessionCookie,
   timingSafeStringMatch,
 } from '@/lib/api-auth';
+import { sendOrderStatusEmail, sendRestockAlertEmail } from '@/lib/brevo';
 import { hashPassword, readStore, sanitizeUser, signToken, verifyPassword, writeStore } from '@/lib/server-store';
 
 export async function GET() {
@@ -113,7 +114,8 @@ export async function POST(req: NextRequest) {
         order.paymentStatus = 'paid';
       }
       await writeStore(store);
-      return NextResponse.json({ order });
+      const emailResult = await sendOrderStatusEmail(order);
+      return NextResponse.json({ order, emailSent: emailResult.sent });
     }
     return NextResponse.json({ error: 'Statut invalide' }, { status: 400 });
   }
@@ -145,11 +147,15 @@ export async function POST(req: NextRequest) {
   if (action === 'mark_restock_notified') {
     const alertId = String(body.alertId || '');
     const alert = store.restockAlerts.find((a) => a.id === alertId);
+    let emailSent = false;
     if (alert) {
+      const prod = store.products.find((p) => p.id === alert.productId);
+      const emailResult = await sendRestockAlertEmail(alert, prod?.slug || '');
+      emailSent = emailResult.sent;
       alert.notified = true;
       await writeStore(store);
     }
-    return NextResponse.json({ restockAlerts: store.restockAlerts });
+    return NextResponse.json({ restockAlerts: store.restockAlerts, emailSent });
   }
 
   return NextResponse.json({ error: 'Action inconnue' }, { status: 400 });

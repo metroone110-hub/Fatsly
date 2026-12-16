@@ -24,6 +24,7 @@ import { formatPrice, getT } from '@/lib/i18n';
 import { ZODIAC_SIGNS } from '@/lib/zodiac-data';
 import { HOODIE_3D_MODEL_URL } from '@/lib/catalog-data';
 import { ProductCard } from './ProductCard';
+import { TurnstileWidget } from './TurnstileWidget';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { cn } from '@/lib/utils';
@@ -159,6 +160,7 @@ export function HomeSections() {
   const [hoodieViewMode, setHoodieViewMode] = useState<'photo' | '3d'>('photo');
 
   const [newsletterEmail, setNewsletterEmail] = useState('');
+  const [newsletterTurnstile, setNewsletterTurnstile] = useState('');
   const [newsletterLoading, setNewsletterLoading] = useState(false);
   const [newsletterDone, setNewsletterDone] = useState(false);
 
@@ -223,7 +225,10 @@ export function HomeSections() {
       const res = await fetch('/api/newsletter', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: newsletterEmail }),
+        body: JSON.stringify({
+          email: newsletterEmail,
+          turnstileToken: newsletterTurnstile || undefined,
+        }),
       });
       if (res.ok) {
         setNewsletterDone(true);
@@ -727,23 +732,26 @@ export function HomeSections() {
                   <span>Vous êtes inscrit aux alertes FATSLY.</span>
                 </div>
               ) : (
-                <form onSubmit={handleNewsletter} className="flex flex-col sm:flex-row gap-3">
-                  <Input
-                    type="email"
-                    required
-                    value={newsletterEmail}
-                    onChange={(e) => setNewsletterEmail(e.target.value)}
-                    placeholder="Votre adresse email"
-                    className="h-12 flex-1 bg-neutral-900 border-neutral-700 text-white placeholder:text-neutral-500"
-                  />
-                  <Button
-                    type="submit"
-                    disabled={newsletterLoading}
-                    size="lg"
-                    className="h-12 bg-white text-[#0A0A0A] hover:bg-neutral-200"
-                  >
-                    {newsletterLoading ? 'Envoi...' : 'S’inscrire'}
-                  </Button>
+                <form onSubmit={handleNewsletter} className="space-y-3">
+                  <div className="flex flex-col sm:flex-row gap-3">
+                    <Input
+                      type="email"
+                      required
+                      value={newsletterEmail}
+                      onChange={(e) => setNewsletterEmail(e.target.value)}
+                      placeholder="Votre adresse email"
+                      className="h-12 flex-1 bg-neutral-900 border-neutral-700 text-white placeholder:text-neutral-500"
+                    />
+                    <Button
+                      type="submit"
+                      disabled={newsletterLoading}
+                      size="lg"
+                      className="h-12 bg-white text-[#0A0A0A] hover:bg-neutral-200"
+                    >
+                      {newsletterLoading ? 'Envoi...' : 'S’inscrire'}
+                    </Button>
+                  </div>
+                  <TurnstileWidget onToken={setNewsletterTurnstile} compact />
                 </form>
               )}
             </div>

@@ -13,7 +13,6 @@ import {
   Ruler,
   Share2,
   ShoppingBag,
-  Star,
   Truck,
   ZoomIn,
 } from 'lucide-react';
@@ -22,6 +21,7 @@ import { formatPrice, getT } from '@/lib/i18n';
 import { ProductVisual } from '@/components/ProductVisual';
 import { ProductCard } from '@/components/ProductCard';
 import { RestockModal } from '@/components/RestockModal';
+import { VerifiedReviewsSection } from '@/components/VerifiedReviewsSection';
 
 const Hoodie3DViewer = dynamic(
   () => import('@/components/Hoodie3DViewer').then((mod) => mod.Hoodie3DViewer),
@@ -453,45 +453,7 @@ export default function ProductDetailPage() {
         </div>
       </div>
 
-      {/* Reviews */}
-      <section className="mt-20 pt-12 border-t border-neutral-200">
-        <div className="flex items-baseline justify-between mb-8">
-          <h2 className="font-display text-2xl font-extrabold uppercase tracking-tight">
-            {t.product.reviews} ({product.reviews.length})
-          </h2>
-          {product.reviews.length > 0 && (
-            <div className="flex items-center gap-1.5 text-sm font-bold">
-              <Star className="h-4 w-4 fill-[#0A0A0A]" />
-              <span>5.0 / 5</span>
-            </div>
-          )}
-        </div>
-
-        {product.reviews.length === 0 ? (
-          <p className="text-sm text-neutral-500">
-            Aucun avis publié pour cette pièce pour le moment.
-          </p>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {product.reviews.map((rev) => (
-              <div key={rev.id} className="border border-neutral-200 p-6 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-bold">{rev.author}</span>
-                  <div className="flex items-center gap-0.5">
-                    {Array.from({ length: rev.rating }).map((_, i) => (
-                      <Star key={i} className="h-3.5 w-3.5 fill-[#0A0A0A]" />
-                    ))}
-                  </div>
-                </div>
-                <p className="text-sm text-neutral-700 leading-relaxed">{rev.comment}</p>
-                <p className="text-[11px] text-neutral-400">
-                  Achat vérifié · {rev.date}
-                </p>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
+      <VerifiedReviewsSection product={product} />
 
       {/* Related Products */}
       <section className="mt-20 pt-12 border-t border-neutral-200">

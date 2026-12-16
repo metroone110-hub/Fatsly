@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { checkSameOrigin, isAdminAuthenticated } from '@/lib/api-auth';
+import { sendRestockAlertEmail } from '@/lib/brevo';
 import { readStore, writeStore } from '@/lib/server-store';
 import { Product } from '@/lib/types';
 
@@ -64,10 +65,24 @@ export async function PATCH(req: NextRequest) {
     modelUrl: safeModelUrl,
   };
 
+  const becameAvailable = !current.available && updated.available;
   store.products[idx] = updated;
+
+  let notifiedCount = 0;
+  if (becameAvailable) {
+    const pendingAlerts = store.restockAlerts.filter(
+      (a) => a.productId === updated.id && !a.notified
+    );
+    for (const alert of pendingAlerts) {
+      await sendRestockAlertEmail(alert, updated.slug);
+      alert.notified = true;
+      notifiedCount += 1;
+    }
+  }
+
   await writeStore(store);
 
-  return NextResponse.json({ product: updated });
+  return NextResponse.json({ product: updated, notifiedCount });
 }
 
 export async function POST(req: NextRequest) {

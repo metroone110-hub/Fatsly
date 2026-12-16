@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { StudioShowroomMap } from '@/components/StudioShowroomMap';
 import { toast } from 'sonner';
 
 export default function ContactPage() {
@@ -88,6 +89,18 @@ export default function ContactPage() {
           )}
         </div>
       </div>
+
+      <section className="mt-14 pt-10 border-t border-neutral-200 space-y-4">
+        <div>
+          <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#E10600]">
+            Localisation Abidjan
+          </p>
+          <h2 className="font-display text-2xl font-extrabold uppercase tracking-tight mt-1">
+            Showroom FATSLY · Cocody Riviera
+          </h2>
+        </div>
+        <StudioShowroomMap />
+      </section>
     </div>
   );
 }

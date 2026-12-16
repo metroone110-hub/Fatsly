@@ -1,13 +1,51 @@
 import { Currency, Locale } from './types';
 
-export function formatPrice(priceFcfa: number, currency: Currency): string {
+export interface ExchangeRatesSnapshot {
+  fcfaPerEur: number;
+  fcfaPerUsd: number;
+  updatedAt?: string;
+  live?: boolean;
+}
+
+const DEFAULT_RATES: ExchangeRatesSnapshot = {
+  fcfaPerEur: 655.957,
+  fcfaPerUsd: 605,
+  live: false,
+};
+
+let activeRates: ExchangeRatesSnapshot = { ...DEFAULT_RATES };
+
+export function setLiveExchangeRates(rates: ExchangeRatesSnapshot) {
+  if (
+    rates &&
+    Number.isFinite(rates.fcfaPerEur) &&
+    rates.fcfaPerEur > 100 &&
+    Number.isFinite(rates.fcfaPerUsd) &&
+    rates.fcfaPerUsd > 100
+  ) {
+    activeRates = rates;
+  }
+}
+
+export function getLiveExchangeRates(): ExchangeRatesSnapshot {
+  return activeRates;
+}
+
+export function formatPrice(
+  priceFcfa: number,
+  currency: Currency,
+  customRates?: ExchangeRatesSnapshot
+): string {
+  const rates = customRates ?? activeRates;
   if (currency === 'EUR') {
-    const eur = priceFcfa / 655.957;
-    return `${eur.toFixed(0)} €`;
+    const eur = priceFcfa / rates.fcfaPerEur;
+    const formatted = eur < 10 ? eur.toFixed(2).replace('.', ',') : Math.round(eur).toString();
+    return `${formatted} €`;
   }
   if (currency === 'USD') {
-    const usd = priceFcfa / 605;
-    return `$${usd.toFixed(0)}`;
+    const usd = priceFcfa / rates.fcfaPerUsd;
+    const formatted = usd < 10 ? usd.toFixed(2) : Math.round(usd).toString();
+    return `$${formatted}`;
   }
   return `${new Intl.NumberFormat('fr-FR').format(priceFcfa)} FCFA`;
 }

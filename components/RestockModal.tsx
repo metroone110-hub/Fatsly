@@ -8,6 +8,7 @@ import { Button } from './ui/button';
 import { Product } from '@/lib/types';
 import { useStore } from '@/lib/store-context';
 import { getT } from '@/lib/i18n';
+import { TurnstileWidget } from './TurnstileWidget';
 
 interface RestockModalProps {
   product: Product | null;
@@ -29,6 +30,7 @@ export function RestockModal({
   const [loading, setLoading] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState('');
+  const [turnstileToken, setTurnstileToken] = useState('');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -43,6 +45,7 @@ export function RestockModal({
           productId: product.id,
           size,
           email,
+          turnstileToken: turnstileToken || undefined,
         }),
       });
       const data = await res.json();
@@ -132,6 +135,8 @@ export function RestockModal({
                     placeholder="vous@exemple.com"
                   />
                 </div>
+
+                <TurnstileWidget onToken={setTurnstileToken} compact />
 
                 {error && <p className="text-xs font-medium text-[#E10600]">{error}</p>}
 
