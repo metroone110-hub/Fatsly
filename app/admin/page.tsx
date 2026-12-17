@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { Bell, Lock, LogOut, Plus, Shield, Tag, Trash2 } from 'lucide-react';
+import { useRealtime } from '@/lib/realtime-client';
 import { useStore } from '@/lib/store-context';
 import { formatPrice } from '@/lib/i18n';
 import { Order, OrderStatus, Product, ProductCategory, PromoCode, RestockAlert, UserProfile } from '@/lib/types';
@@ -23,6 +24,7 @@ interface AdminStats {
 
 export default function AdminPage() {
   const { products, refreshProducts, currency } = useStore();
+  const { demand, wsConnected } = useRealtime();
   const [loading, setLoading] = useState(true);
   const [authenticated, setAuthenticated] = useState(false);
   const [needsSetup, setNeedsSetup] = useState(false);
@@ -80,6 +82,20 @@ export default function AdminPage() {
       void loadAdmin();
     });
   }, [loadAdmin]);
+
+  useEffect(() => {
+    const onRealtime = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ type?: string }>).detail;
+      if (
+        authenticated &&
+        (detail?.type === 'order:created' || detail?.type === 'order:status_updated')
+      ) {
+        void loadAdmin();
+      }
+    };
+    window.addEventListener('fatsly-realtime-event', onRealtime);
+    return () => window.removeEventListener('fatsly-realtime-event', onRealtime);
+  }, [authenticated, loadAdmin]);
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -302,10 +318,20 @@ export default function AdminPage() {
             Administration FATSLY
           </h1>
         </div>
-        <Button variant="outline" onClick={handleLogout}>
-          <LogOut className="h-4 w-4" />
-          <span>Verrouiller</span>
-        </Button>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="px-3 py-1.5 bg-[#F7F7F7] border border-neutral-200 text-xs font-semibold flex items-center gap-2">
+            <span
+              className={`h-2 w-2 rounded-full ${wsConnected ? 'bg-[#10B981]' : 'bg-amber-400'}`}
+            />
+            <span>
+              {wsConnected ? 'WS Live' : 'Sync'} · {demand.onlineClients} connecté(s) · Demande {demand.demandLabel}
+            </span>
+          </div>
+          <Button variant="outline" onClick={handleLogout}>
+            <LogOut className="h-4 w-4" />
+            <span>Verrouiller</span>
+          </Button>
+        </div>
       </div>
 
       {/* KPI Dashboard */}

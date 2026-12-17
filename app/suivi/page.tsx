@@ -6,6 +6,7 @@ import { Check, Package, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { formatPrice } from '@/lib/i18n';
+import { useRealtime } from '@/lib/realtime-client';
 import { useStore } from '@/lib/store-context';
 import { OrderStatus } from '@/lib/types';
 
@@ -31,6 +32,7 @@ const STEPS: { id: OrderStatus; label: string }[] = [
 function SuiviContent() {
   const searchParams = useSearchParams();
   const { currency } = useStore();
+  const { wsConnected } = useRealtime();
   const [code, setCode] = useState(searchParams.get('code') || 'FAT-CI-1042');
   const [order, setOrder] = useState<TrackedOrder | null>(null);
   const [error, setError] = useState('');
@@ -67,20 +69,52 @@ function SuiviContent() {
       .catch(() => {});
   }, [searchParams]);
 
+  useEffect(() => {
+    const onRealtime = (ev: Event) => {
+      const detail = (
+        ev as CustomEvent<{
+          type?: string;
+          trackingCode?: string;
+          orderId?: string;
+          status?: OrderStatus;
+        }>
+      ).detail;
+      if (detail?.type !== 'order:status_updated' || !detail.status) return;
+      setOrder((prev) => {
+        if (!prev) return prev;
+        if (
+          prev.trackingCode.toUpperCase() === (detail.trackingCode || '').toUpperCase() ||
+          prev.id.toUpperCase() === (detail.orderId || '').toUpperCase()
+        ) {
+          return { ...prev, status: detail.status! };
+        }
+        return prev;
+      });
+    };
+    window.addEventListener('fatsly-realtime-event', onRealtime);
+    return () => window.removeEventListener('fatsly-realtime-event', onRealtime);
+  }, []);
+
   const activeIdx = order ? STEPS.findIndex((s) => s.id === order.status) : -1;
 
   return (
     <div className="max-w-[900px] mx-auto px-5 sm:px-8 py-12 lg:py-20">
-      <div className="pb-8 border-b border-neutral-200 mb-10">
-        <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#1F4FD8]">
-          Suivi en temps réel
-        </p>
-        <h1 className="font-display text-3xl sm:text-5xl font-extrabold uppercase tracking-tight mt-1">
-          Suivi de commande
-        </h1>
-        <p className="text-sm text-neutral-600 mt-2">
-          Entrez votre numéro de commande ou code de suivi (ex: <span className="font-mono font-semibold">FAT-CI-1042</span>).
-        </p>
+      <div className="pb-8 border-b border-neutral-200 mb-10 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#1F4FD8]">
+            Suivi en temps réel
+          </p>
+          <h1 className="font-display text-3xl sm:text-5xl font-extrabold uppercase tracking-tight mt-1">
+            Suivi de commande
+          </h1>
+          <p className="text-sm text-neutral-600 mt-2">
+            Entrez votre numéro de commande ou code de suivi (ex: <span className="font-mono font-semibold">FAT-CI-1042</span>).
+          </p>
+        </div>
+        <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider px-3 py-1.5 bg-[#F7F7F7] border border-neutral-200">
+          <span className={`h-2 w-2 rounded-full ${wsConnected ? 'bg-[#10B981]' : 'bg-amber-400'}`} />
+          <span>{wsConnected ? 'WebSocket Live connecté' : 'Synchronisation active'}</span>
+        </span>
       </div>
 
       <form

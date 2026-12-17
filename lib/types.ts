@@ -170,6 +170,7 @@ export interface UserProfile {
   phone?: string;
   zodiacSign?: string;
   role: 'customer' | 'admin';
+  emailVerified?: boolean;
   notifyDrops: boolean;
   notifyOrders: boolean;
   addresses: UserAddress[];

@@ -12,6 +12,7 @@ import { CookieBanner } from '@/components/CookieBanner';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { FatslyPreloader } from '@/components/FatslyPreloader';
 import { GoogleMapsProvider } from '@/components/GoogleMapsWrapper';
+import { RealtimeProvider } from '@/lib/realtime-client';
 
 export const metadata: Metadata = {
   title: {
@@ -51,21 +52,23 @@ export default function RootLayout({
       <body suppressHydrationWarning className="min-h-screen flex flex-col bg-white text-[#0A0A0A]">
         <ErrorBoundary>
           <StoreProvider>
-            <GoogleMapsProvider initialMapsApiKey={serverMapsApiKey}>
-              <FatslyPreloader />
-              <SmoothScrollProvider>
-                <CustomCursor />
-                <Header />
-                <main className="flex-1 pt-12 sm:pt-24 pb-16 md:pb-0">
-                  {children}
-                </main>
-                <Footer />
-                <CartDrawer />
-                <SearchOverlay />
-                <CookieBanner />
-                <Toaster position="bottom-right" richColors />
-              </SmoothScrollProvider>
-            </GoogleMapsProvider>
+            <RealtimeProvider>
+              <GoogleMapsProvider initialMapsApiKey={serverMapsApiKey}>
+                <FatslyPreloader />
+                <SmoothScrollProvider>
+                  <CustomCursor />
+                  <Header />
+                  <main className="flex-1 pt-12 sm:pt-24 pb-16 md:pb-0">
+                    {children}
+                  </main>
+                  <Footer />
+                  <CartDrawer />
+                  <SearchOverlay />
+                  <CookieBanner />
+                  <Toaster position="bottom-right" richColors />
+                </SmoothScrollProvider>
+              </GoogleMapsProvider>
+            </RealtimeProvider>
           </StoreProvider>
         </ErrorBoundary>
       </body>

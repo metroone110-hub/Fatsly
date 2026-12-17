@@ -9,6 +9,7 @@ import {
   timingSafeStringMatch,
 } from '@/lib/api-auth';
 import { sendOrderStatusEmail, sendRestockAlertEmail } from '@/lib/brevo';
+import { emitRealtimeEvent } from '@/lib/realtime-hub';
 import { hashPassword, readStore, sanitizeUser, signToken, verifyPassword, writeStore } from '@/lib/server-store';
 
 export async function GET() {
@@ -114,6 +115,14 @@ export async function POST(req: NextRequest) {
         order.paymentStatus = 'paid';
       }
       await writeStore(store);
+      emitRealtimeEvent({
+        orders: store.orders,
+        type: 'order:status_updated',
+        orderId: order.id,
+        trackingCode: order.trackingCode,
+        status: order.status,
+        message: `Commande ${order.trackingCode} : statut ${order.status.replace('_', ' ')}`,
+      });
       const emailResult = await sendOrderStatusEmail(order);
       return NextResponse.json({ order, emailSent: emailResult.sent });
     }

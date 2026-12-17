@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import Stripe from 'stripe';
 import { getAuthenticatedUserId } from '@/lib/api-auth';
 import { sendOrderConfirmationEmail } from '@/lib/brevo';
+import { emitRealtimeEvent } from '@/lib/realtime-hub';
 import { verifyTurnstileToken } from '@/lib/turnstile';
 import { hashPassword, readStore, sanitizeUser, signToken, writeStore } from '@/lib/server-store';
 import { setSecureSessionCookie, USER_COOKIE_NAME } from '@/lib/api-auth';
@@ -297,6 +298,15 @@ export async function POST(req: NextRequest) {
 
   store.orders.unshift(newOrder);
   await writeStore(store);
+
+  emitRealtimeEvent({
+    orders: store.orders,
+    type: 'order:created',
+    orderId: newOrder.id,
+    trackingCode: newOrder.trackingCode,
+    status: newOrder.status,
+    message: `Nouvelle commande ${newOrder.id} · ${newOrder.shippingAddress.city}`,
+  });
 
   const emailResult = await sendOrderConfirmationEmail(newOrder);
 

@@ -3,28 +3,48 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import {
+  Bell,
+  ChevronDown,
+  ChevronRight,
   Globe,
   Heart,
   Home,
+  LogOut,
+  Mail,
+  MapPin,
   Menu,
+  Package,
+  Phone,
   Search,
+  ShieldCheck,
   ShoppingBag,
+  Sparkles,
   User,
   X,
-  ChevronRight,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { FatslyLogo } from './FatslyLogo';
+import { firebaseLogOut } from '@/lib/firebase';
+import { useRealtime } from '@/lib/realtime-client';
 import { useStore } from '@/lib/store-context';
 import { getT } from '@/lib/i18n';
-import { ZODIAC_SIGNS } from '@/lib/zodiac-data';
+import { ZODIAC_SIGNS, getSignBySlug } from '@/lib/zodiac-data';
 import { Currency, Locale } from '@/lib/types';
 import { cn } from '@/lib/utils';
+import { toast } from 'sonner';
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'F';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
 
 export function Header() {
   const pathname = usePathname();
+  const router = useRouter();
   const {
     locale,
     setLocale,
@@ -38,15 +58,44 @@ export function Header() {
     setCartOpen,
     favorites,
     user,
+    authProvider,
+    authReady,
+    setUser,
     setSearchOpen,
   } = useStore();
+
+  const { notifications, unreadCount, wsConnected, demand, markNotificationsRead } = useRealtime();
 
   const t = getT(locale);
   const [megaMenuOpen, setMegaMenuOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
 
   const cartCount = cart.reduce((acc, item) => acc + item.quantity, 0);
+  const userSign = getSignBySlug(user?.zodiacSign);
+  const firstName = user?.fullName?.trim().split(/\s+/)[0] || 'Profil';
+
+  const handleLogout = async () => {
+    try {
+      if (authProvider === 'firebase') {
+        await firebaseLogOut();
+      }
+      await fetch('/api/auth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'logout' }),
+      });
+    } catch {
+      // Ignore network hiccup on logout
+    }
+    setUser(null, null);
+    setProfileOpen(false);
+    setMobileMenuOpen(false);
+    toast.success('Vous êtes déconnecté.');
+    router.push('/');
+  };
 
   const navItems = [
     { href: '/collection?filter=nouveautes', label: t.nav.new },
@@ -90,7 +139,10 @@ export function Header() {
             >
               <Menu className="h-5 w-5" />
             </button>
-            <Link href="/" className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0A0A0A]">
+            <Link
+              href="/"
+              className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0A0A0A]"
+            >
               <FatslyLogo />
             </Link>
           </div>
@@ -98,7 +150,7 @@ export function Header() {
           {/* Center: Desktop Nav Links */}
           <nav
             aria-label="Navigation principale"
-            className="hidden lg:flex items-center gap-6 xl:gap-7"
+            className="hidden lg:flex items-center gap-5 xl:gap-6"
           >
             {navItems.map((item) => {
               const isActive =
@@ -128,7 +180,7 @@ export function Header() {
           </nav>
 
           {/* Right: Actions */}
-          <div className="flex items-center gap-1 sm:gap-2 shrink-0 relative">
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 relative">
             <button
               onClick={() => setSearchOpen(true)}
               aria-label={t.nav.search}
@@ -136,6 +188,97 @@ export function Header() {
             >
               <Search className="h-4 w-4 sm:h-[18px] sm:w-[18px]" strokeWidth={1.75} />
             </button>
+
+            {/* Live WebSocket Notifications Bell */}
+            <div className="relative">
+              <button
+                onClick={() => {
+                  const next = !notifOpen;
+                  setNotifOpen(next);
+                  setProfileOpen(false);
+                  setSettingsOpen(false);
+                  if (next) markNotificationsRead();
+                }}
+                aria-label="Activité en direct"
+                className="relative p-2 text-[#0A0A0A] hover:bg-neutral-100 rounded-xs transition-colors cursor-pointer"
+              >
+                <Bell className="h-4 w-4 sm:h-[18px] sm:w-[18px]" strokeWidth={1.75} />
+                {unreadCount > 0 && (
+                  <span className="absolute top-1 right-1 min-w-[15px] h-[15px] px-1 bg-[#E10600] text-white text-[9px] font-bold flex items-center justify-center rounded-full tabular-nums">
+                    {unreadCount}
+                  </span>
+                )}
+              </button>
+
+              {notifOpen && (
+                <div
+                  onMouseLeave={() => setNotifOpen(false)}
+                  className="absolute right-0 mt-2 w-80 bg-white border border-neutral-200 shadow-xl p-4 z-50 space-y-3"
+                >
+                  <div className="flex items-center justify-between pb-2 border-b border-neutral-100">
+                    <span className="text-[11px] font-bold uppercase tracking-widest text-[#0A0A0A]">
+                      Activité en direct
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-neutral-600">
+                      <span
+                        className={cn(
+                          'h-2 w-2 rounded-full',
+                          wsConnected ? 'bg-[#10B981]' : 'bg-amber-400'
+                        )}
+                      />
+                      <span>{wsConnected ? 'WebSocket actif' : 'Sync'}</span>
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 bg-[#F7F7F7] p-2.5 text-center border border-neutral-200">
+                    <div>
+                      <p className="text-[10px] uppercase text-neutral-500">En file</p>
+                      <p className="text-sm font-extrabold tabular-nums">
+                        {demand.pendingCount + demand.activeRequests}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] uppercase text-neutral-500">Attente</p>
+                      <p className="text-sm font-extrabold tabular-nums">
+                        {demand.estimatedWaitMin}m
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] uppercase text-neutral-500">Demande</p>
+                      <p className="text-sm font-extrabold">{demand.demandLabel}</p>
+                    </div>
+                  </div>
+
+                  <div className="max-h-56 overflow-y-auto divide-y divide-neutral-100">
+                    {notifications.length === 0 ? (
+                      <p className="py-4 text-xs text-neutral-500 text-center">
+                        Aucune notification récente.
+                      </p>
+                    ) : (
+                      notifications.slice(0, 6).map((n) => (
+                        <div key={n.id} className="py-2 text-xs space-y-0.5">
+                          <p className="font-semibold text-[#0A0A0A]">{n.message}</p>
+                          <p className="text-[10px] text-neutral-400 font-mono">
+                            {new Date(n.createdAt).toLocaleTimeString('fr-FR', {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </p>
+                        </div>
+                      ))
+                    )}
+                  </div>
+
+                  <Link
+                    href="/suivi"
+                    onClick={() => setNotifOpen(false)}
+                    className="block text-center py-2 text-[11px] font-bold uppercase tracking-wider bg-[#0A0A0A] text-white hover:bg-neutral-800 transition-colors"
+                  >
+                    Suivi des commandes en direct
+                  </Link>
+                </div>
+              )}
+            </div>
 
             <Link
               href="/favoris"
@@ -148,14 +291,6 @@ export function Header() {
                   {favorites.length}
                 </span>
               )}
-            </Link>
-
-            <Link
-              href={user ? '/compte' : '/connexion'}
-              aria-label={t.nav.account}
-              className="hidden sm:flex p-2 text-[#0A0A0A] hover:bg-neutral-100 rounded-xs transition-colors"
-            >
-              <User className="h-[18px] w-[18px]" strokeWidth={1.75} />
             </Link>
 
             <button
@@ -171,10 +306,135 @@ export function Header() {
               )}
             </button>
 
+            {/* Auth / Profile Control (Desktop & Tablet) */}
+            {authReady && user ? (
+              <div className="relative hidden sm:block">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfileOpen((prev) => !prev);
+                    setNotifOpen(false);
+                    setSettingsOpen(false);
+                  }}
+                  aria-label="Mon profil"
+                  className="flex items-center gap-2 pl-1.5 pr-2.5 py-1 bg-[#F7F7F7] hover:bg-neutral-200 border border-neutral-300 rounded-full transition-colors cursor-pointer"
+                >
+                  <span className="relative h-6 w-6 rounded-full bg-[#0A0A0A] text-white text-[10px] font-extrabold flex items-center justify-center">
+                    {getInitials(user.fullName)}
+                    <span className="absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full bg-[#10B981] border border-white" />
+                  </span>
+                  <span className="text-xs font-bold text-[#0A0A0A] max-w-[96px] truncate">
+                    {firstName}
+                  </span>
+                  <ChevronDown className="h-3.5 w-3.5 text-neutral-500" />
+                </button>
+
+                {profileOpen && (
+                  <div
+                    onMouseLeave={() => setProfileOpen(false)}
+                    className="absolute right-0 mt-2 w-72 bg-white border border-neutral-200 shadow-xl p-4 z-50 space-y-3"
+                  >
+                    <div className="flex items-start gap-3 pb-3 border-b border-neutral-100">
+                      <span className="h-10 w-10 rounded-full bg-[#0A0A0A] text-white text-xs font-extrabold flex items-center justify-center shrink-0">
+                        {getInitials(user.fullName)}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="font-bold text-sm text-[#0A0A0A] truncate">
+                          {user.fullName}
+                        </p>
+                        <p className="text-xs text-neutral-500 truncate flex items-center gap-1">
+                          <Mail className="h-3 w-3 shrink-0" />
+                          <span className="truncate">{user.email}</span>
+                        </p>
+                        {user.emailVerified && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#10B981] mt-1">
+                            <ShieldCheck className="h-3 w-3" />
+                            <span>E-mail vérifié OTP</span>
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5 text-xs text-neutral-600">
+                      <p className="flex items-center justify-between">
+                        <span className="flex items-center gap-1.5 text-neutral-500">
+                          <Phone className="h-3.5 w-3.5" />
+                          <span>Téléphone</span>
+                        </span>
+                        <span className="font-semibold text-[#0A0A0A]">
+                          {user.phone || 'Non renseigné'}
+                        </span>
+                      </p>
+                      <p className="flex items-center justify-between">
+                        <span className="flex items-center gap-1.5 text-neutral-500">
+                          <Sparkles className="h-3.5 w-3.5" />
+                          <span>Signe</span>
+                        </span>
+                        <span className="font-semibold text-[#0A0A0A]">
+                          {userSign ? `${userSign.symbol} ${userSign.nameFr}` : 'Non défini'}
+                        </span>
+                      </p>
+                      <p className="flex items-center justify-between">
+                        <span className="flex items-center gap-1.5 text-neutral-500">
+                          <MapPin className="h-3.5 w-3.5" />
+                          <span>Adresses</span>
+                        </span>
+                        <span className="font-semibold text-[#0A0A0A]">
+                          {user.addresses.length}
+                        </span>
+                      </p>
+                    </div>
+
+                    <div className="pt-2 border-t border-neutral-100 space-y-2">
+                      <Link
+                        href="/compte"
+                        onClick={() => setProfileOpen(false)}
+                        className="flex items-center justify-between w-full px-3 py-2 bg-[#0A0A0A] text-white text-xs font-bold uppercase tracking-wider hover:bg-neutral-800 transition-colors"
+                      >
+                        <span>Mon Profil & Informations</span>
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      </Link>
+                      <div className="grid grid-cols-2 gap-2">
+                        <Link
+                          href="/suivi"
+                          onClick={() => setProfileOpen(false)}
+                          className="flex items-center justify-center gap-1.5 py-2 border border-neutral-200 text-[11px] font-semibold hover:border-[#0A0A0A]"
+                        >
+                          <Package className="h-3.5 w-3.5" />
+                          <span>Commandes</span>
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={handleLogout}
+                          className="flex items-center justify-center gap-1.5 py-2 border border-neutral-200 text-[11px] font-semibold text-[#E10600] hover:border-[#E10600] cursor-pointer"
+                        >
+                          <LogOut className="h-3.5 w-3.5" />
+                          <span>Déconnexion</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <Link
+                href="/connexion"
+                aria-label={t.nav.account}
+                className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 border border-neutral-300 hover:border-[#0A0A0A] text-xs font-bold uppercase tracking-wider text-[#0A0A0A] transition-colors whitespace-nowrap"
+              >
+                <User className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <span>Connexion</span>
+              </Link>
+            )}
+
             {/* Locale & Currency Settings */}
             <div className="relative">
               <button
-                onClick={() => setSettingsOpen((prev) => !prev)}
+                onClick={() => {
+                  setSettingsOpen((prev) => !prev);
+                  setProfileOpen(false);
+                  setNotifOpen(false);
+                }}
                 aria-label="Paramètres langue et devise"
                 className="flex items-center gap-1 px-2 py-1.5 text-[11px] font-bold uppercase tracking-wider text-neutral-700 hover:bg-neutral-100 rounded-xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
@@ -261,37 +521,65 @@ export function Header() {
                   </p>
                   <ul className="space-y-2 text-sm font-medium">
                     <li>
-                      <Link href="/collection" onClick={() => setMegaMenuOpen(false)} className="hover:text-[#E10600] transition-colors">
+                      <Link
+                        href="/collection"
+                        onClick={() => setMegaMenuOpen(false)}
+                        className="hover:text-[#E10600] transition-colors"
+                      >
                         Toute la collection
                       </Link>
                     </li>
                     <li>
-                      <Link href="/collection?category=t-shirts" onClick={() => setMegaMenuOpen(false)} className="hover:text-[#E10600] transition-colors">
+                      <Link
+                        href="/collection?category=t-shirts"
+                        onClick={() => setMegaMenuOpen(false)}
+                        className="hover:text-[#E10600] transition-colors"
+                      >
                         T-Shirts Oversize
                       </Link>
                     </li>
                     <li>
-                      <Link href="/collection?category=debardeurs" onClick={() => setMegaMenuOpen(false)} className="hover:text-[#E10600] transition-colors">
+                      <Link
+                        href="/collection?category=debardeurs"
+                        onClick={() => setMegaMenuOpen(false)}
+                        className="hover:text-[#E10600] transition-colors"
+                      >
                         Débardeurs
                       </Link>
                     </li>
                     <li>
-                      <Link href="/collection?category=manches-longues" onClick={() => setMegaMenuOpen(false)} className="hover:text-[#E10600] transition-colors">
+                      <Link
+                        href="/collection?category=manches-longues"
+                        onClick={() => setMegaMenuOpen(false)}
+                        className="hover:text-[#E10600] transition-colors"
+                      >
                         Manches Longues
                       </Link>
                     </li>
                     <li>
-                      <Link href="/collection?category=sweats" onClick={() => setMegaMenuOpen(false)} className="hover:text-[#E10600] transition-colors">
+                      <Link
+                        href="/collection?category=sweats"
+                        onClick={() => setMegaMenuOpen(false)}
+                        className="hover:text-[#E10600] transition-colors"
+                      >
                         Sweats Heavyweight
                       </Link>
                     </li>
                     <li>
-                      <Link href="/collection?category=pantalons" onClick={() => setMegaMenuOpen(false)} className="hover:text-[#E10600] transition-colors">
+                      <Link
+                        href="/collection?category=pantalons"
+                        onClick={() => setMegaMenuOpen(false)}
+                        className="hover:text-[#E10600] transition-colors"
+                      >
                         Pantalons Cargo
                       </Link>
                     </li>
                     <li>
-                      <Link href="/collection?category=casquettes" onClick={() => setMegaMenuOpen(false)} className="hover:text-[#E10600] transition-colors">
+                      <Link
+                        href="/collection?category=casquettes"
+                        onClick={() => setMegaMenuOpen(false)}
+                        className="hover:text-[#E10600] transition-colors"
+                      >
                         Casquettes & Accessoires
                       </Link>
                     </li>
@@ -370,7 +658,49 @@ export function Header() {
               </button>
             </div>
 
-            <nav className="flex-1 px-5 py-6 space-y-1">
+            {/* Profile Card inside Mobile Drawer when signed in (replaces login) */}
+            <div className="px-5 pt-4">
+              {user ? (
+                <div className="p-4 bg-[#F7F7F7] border border-neutral-200 space-y-3">
+                  <div className="flex items-center gap-3">
+                    <span className="h-10 w-10 rounded-full bg-[#0A0A0A] text-white text-xs font-extrabold flex items-center justify-center shrink-0">
+                      {getInitials(user.fullName)}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="font-bold text-sm truncate">{user.fullName}</p>
+                      <p className="text-xs text-neutral-500 truncate">{user.email}</p>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <Link
+                      href="/compte"
+                      onClick={() => setMobileMenuOpen(false)}
+                      className="py-2 text-center bg-[#0A0A0A] text-white text-xs font-bold uppercase tracking-wider"
+                    >
+                      Mon Profil
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={handleLogout}
+                      className="py-2 text-center border border-neutral-300 bg-white text-xs font-bold uppercase tracking-wider text-[#E10600]"
+                    >
+                      Déconnexion
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <Link
+                  href="/connexion"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="flex items-center justify-between p-3.5 bg-[#0A0A0A] text-white text-xs font-bold uppercase tracking-wider"
+                >
+                  <span>Connexion / Créer un compte</span>
+                  <ChevronRight className="h-4 w-4" />
+                </Link>
+              )}
+            </div>
+
+            <nav className="flex-1 px-5 py-4 space-y-1">
               {navItems.map((item) => (
                 <Link
                   key={item.label}
@@ -382,7 +712,7 @@ export function Header() {
                   <ChevronRight className="h-4 w-4 text-neutral-400" />
                 </Link>
               ))}
-              <div className="pt-6 space-y-3">
+              <div className="pt-5 space-y-3">
                 <Link
                   href="/suivi"
                   onClick={() => setMobileMenuOpen(false)}
@@ -415,7 +745,9 @@ export function Header() {
                     onClick={() => setLocale(l)}
                     className={cn(
                       'px-3 py-1.5 text-xs font-bold uppercase border',
-                      locale === l ? 'bg-[#0A0A0A] text-white border-[#0A0A0A]' : 'bg-white border-neutral-300'
+                      locale === l
+                        ? 'bg-[#0A0A0A] text-white border-[#0A0A0A]'
+                        : 'bg-white border-neutral-300'
                     )}
                   >
                     {l}
@@ -429,7 +761,9 @@ export function Header() {
                     onClick={() => setCurrency(c)}
                     className={cn(
                       'px-2.5 py-1.5 text-xs font-bold border',
-                      currency === c ? 'bg-[#0A0A0A] text-white border-[#0A0A0A]' : 'bg-white border-neutral-300'
+                      currency === c
+                        ? 'bg-[#0A0A0A] text-white border-[#0A0A0A]'
+                        : 'bg-white border-neutral-300'
                     )}
                   >
                     {c}
@@ -441,7 +775,7 @@ export function Header() {
         )}
       </AnimatePresence>
 
-      {/* Mobile Bottom Navigation Bar (Accueil, Recherche, Favoris, Panier, Profil) */}
+      {/* Mobile Bottom Navigation Bar */}
       <nav
         aria-label="Navigation mobile rapide"
         className="fixed bottom-0 left-0 right-0 z-40 h-13 bg-white border-t border-neutral-200 flex items-center justify-around px-2 md:hidden"
@@ -494,8 +828,14 @@ export function Header() {
               : 'text-neutral-500'
           )}
         >
-          <User className="h-4 w-4" />
-          <span>{t.nav.account}</span>
+          {user ? (
+            <span className="h-4 w-4 rounded-full bg-[#0A0A0A] text-white text-[8px] font-extrabold flex items-center justify-center">
+              {getInitials(user.fullName)}
+            </span>
+          ) : (
+            <User className="h-4 w-4" />
+          )}
+          <span>{user ? 'Profil' : 'Connexion'}</span>
         </Link>
       </nav>
     </>

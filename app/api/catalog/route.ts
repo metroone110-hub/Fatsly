@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { checkSameOrigin, isAdminAuthenticated } from '@/lib/api-auth';
 import { sendRestockAlertEmail } from '@/lib/brevo';
+import { emitRealtimeEvent } from '@/lib/realtime-hub';
 import { readStore, writeStore } from '@/lib/server-store';
 import { Product } from '@/lib/types';
 
@@ -81,6 +82,11 @@ export async function PATCH(req: NextRequest) {
   }
 
   await writeStore(store);
+  emitRealtimeEvent({
+    orders: store.orders,
+    type: 'catalog:updated',
+    message: `${updated.nameFr} mis à jour`,
+  });
 
   return NextResponse.json({ product: updated, notifiedCount });
 }
@@ -141,6 +147,11 @@ export async function POST(req: NextRequest) {
 
   store.products.unshift(newProduct);
   await writeStore(store);
+  emitRealtimeEvent({
+    orders: store.orders,
+    type: 'catalog:updated',
+    message: `Nouvelle pièce ajoutée : ${newProduct.nameFr}`,
+  });
 
   return NextResponse.json({ product: newProduct }, { status: 201 });
 }
@@ -161,6 +172,11 @@ export async function DELETE(req: NextRequest) {
   const store = await readStore();
   store.products = store.products.filter((p) => p.id !== productId);
   await writeStore(store);
+  emitRealtimeEvent({
+    orders: store.orders,
+    type: 'catalog:updated',
+    message: 'Catalogue mis à jour',
+  });
 
   return NextResponse.json({ deleted: true });
 }

@@ -1,9 +1,21 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { LogOut, MapPin, Package, Plus, Trash2, User } from 'lucide-react';
+import {
+  KeyRound,
+  LogOut,
+  Mail,
+  MapPin,
+  Package,
+  Phone,
+  Plus,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  User,
+} from 'lucide-react';
 import { useStore } from '@/lib/store-context';
 import {
   addFirebaseUserAddress,
@@ -40,18 +52,41 @@ function CompteDashboard({
   const [notifyDrops, setNotifyDrops] = useState(user.notifyDrops);
   const [notifyOrders, setNotifyOrders] = useState(user.notifyOrders);
 
+  // OTP email verification / password update via Brevo
+  const [verifyOtpSent, setVerifyOtpSent] = useState(false);
+  const [verifyChallenge, setVerifyChallenge] = useState('');
+  const [verifyCode, setVerifyCode] = useState('');
+
+  const [pwOtpSent, setPwOtpSent] = useState(false);
+  const [pwChallenge, setPwChallenge] = useState('');
+  const [pwCode, setPwCode] = useState('');
+  const [pwNext, setPwNext] = useState('');
+  const [otpBusy, setOtpBusy] = useState(false);
+
   const [addrLabel, setAddrLabel] = useState('Domicile');
   const [addrCity, setAddrCity] = useState('Abidjan');
   const [addrCommune, setAddrCommune] = useState('');
   const [addrStreet, setAddrStreet] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
 
-  useEffect(() => {
-    fetch('/api/orders')
+  const fetchOrders = useCallback(() => {
+    fetch('/api/orders', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : { orders: [] }))
       .then((d) => setOrders(d.orders || []))
       .catch(() => {});
-  }, [user.id]);
+  }, []);
+
+  useEffect(() => {
+    fetchOrders();
+    const onRealtime = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ type?: string }>).detail;
+      if (detail?.type === 'order:created' || detail?.type === 'order:status_updated') {
+        fetchOrders();
+      }
+    };
+    window.addEventListener('fatsly-realtime-event', onRealtime);
+    return () => window.removeEventListener('fatsly-realtime-event', onRealtime);
+  }, [fetchOrders, user.id]);
 
   const userSign = getSignBySlug(user.zodiacSign);
   const favProducts = products.filter((p) => favorites.includes(p.id));
@@ -94,6 +129,120 @@ function CompteDashboard({
     if (res.ok) {
       setUser(data.user, 'local');
       toast.success('Profil mis à jour.');
+    }
+  };
+
+  const handleSendVerifyEmailOtp = async () => {
+    setOtpBusy(true);
+    try {
+      const res = await fetch('/api/otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: user.email,
+          name: user.fullName,
+          purpose: 'verify_email',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data.error || 'Envoi OTP impossible.');
+        return;
+      }
+      setVerifyChallenge(data.challengeToken);
+      setVerifyOtpSent(true);
+      toast.success(`Code OTP envoyé à ${user.email} via Brevo.`);
+    } catch {
+      toast.error('Erreur réseau.');
+    } finally {
+      setOtpBusy(false);
+    }
+  };
+
+  const handleConfirmVerifyEmailOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setOtpBusy(true);
+    try {
+      const res = await fetch('/api/auth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'verify_email',
+          otpChallengeToken: verifyChallenge,
+          otpCode: verifyCode,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data.error || 'Code OTP invalide.');
+        return;
+      }
+      setUser(data.user, 'local');
+      setVerifyOtpSent(false);
+      setVerifyCode('');
+      toast.success('Adresse e-mail vérifiée via OTP.');
+    } catch {
+      toast.error('Erreur réseau.');
+    } finally {
+      setOtpBusy(false);
+    }
+  };
+
+  const handleSendPwOtp = async () => {
+    setOtpBusy(true);
+    try {
+      const res = await fetch('/api/otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: user.email,
+          name: user.fullName,
+          purpose: 'reset_password',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data.error || 'Envoi OTP impossible.');
+        return;
+      }
+      setPwChallenge(data.challengeToken);
+      setPwOtpSent(true);
+      toast.success(`Code OTP sécurité envoyé à ${user.email}.`);
+    } catch {
+      toast.error('Erreur réseau.');
+    } finally {
+      setOtpBusy(false);
+    }
+  };
+
+  const handleConfirmPwOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setOtpBusy(true);
+    try {
+      const res = await fetch('/api/auth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'change_password_otp',
+          otpChallengeToken: pwChallenge,
+          otpCode: pwCode,
+          newPassword: pwNext,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data.error || 'Modification impossible.');
+        return;
+      }
+      setUser(data.user, 'local');
+      setPwOtpSent(false);
+      setPwCode('');
+      setPwNext('');
+      toast.success('Mot de passe mis à jour avec succès.');
+    } catch {
+      toast.error('Erreur réseau.');
+    } finally {
+      setOtpBusy(false);
     }
   };
 
@@ -203,23 +352,33 @@ function CompteDashboard({
 
   return (
     <div className="max-w-[1200px] mx-auto px-5 sm:px-8 py-12 lg:py-20">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-8 border-b border-neutral-200 mb-10">
-        <div>
-          <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#1F4FD8]">
-            Espace personnel
-          </p>
-          <h1 className="font-display text-3xl sm:text-5xl font-extrabold uppercase tracking-tight mt-1">
-            Bonjour, {user.fullName}
-          </h1>
-          {userSign && (
-            <p className="text-sm text-neutral-600 mt-2">
-              Signe enregistré : <span className="font-bold text-[#0A0A0A]">{userSign.nameFr}</span>{' '}
-              —{' '}
-              <Link href={`/signes/${userSign.slug}`} className="underline text-[#E10600]">
-                Voir ma capsule {userSign.number}
-              </Link>
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-8 border-b border-neutral-200 mb-8">
+        <div className="flex items-start gap-4">
+          <div className="h-14 w-14 rounded-full bg-[#0A0A0A] text-white font-display text-lg font-extrabold flex items-center justify-center shrink-0">
+            {user.fullName
+              .split(' ')
+              .map((p) => p[0])
+              .join('')
+              .slice(0, 2)
+              .toUpperCase()}
+          </div>
+          <div>
+            <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#1F4FD8]">
+              Mon Profil Membre
             </p>
-          )}
+            <h1 className="font-display text-3xl sm:text-4xl font-extrabold uppercase tracking-tight mt-0.5">
+              {user.fullName}
+            </h1>
+            {userSign && (
+              <p className="text-sm text-neutral-600 mt-1">
+                Signe : <span className="font-bold text-[#0A0A0A]">{userSign.symbol} {userSign.nameFr}</span>{' '}
+                —{' '}
+                <Link href={`/signes/${userSign.slug}`} className="underline text-[#E10600]">
+                  Voir ma capsule {userSign.number}
+                </Link>
+              </p>
+            )}
+          </div>
         </div>
         <Button variant="outline" onClick={handleLogout}>
           <LogOut className="h-4 w-4" />
@@ -227,16 +386,62 @@ function CompteDashboard({
         </Button>
       </div>
 
+      {/* Overview Cards displaying ALL user info cleanly */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-10">
+        <div className="border border-neutral-200 bg-[#F7F7F7] p-4 space-y-1">
+          <p className="text-[10px] font-bold uppercase tracking-widest text-neutral-500 flex items-center gap-1.5">
+            <Mail className="h-3.5 w-3.5" />
+            <span>Adresse e-mail</span>
+          </p>
+          <p className="text-sm font-bold truncate">{user.email}</p>
+          <p className="text-[11px] font-semibold text-[#10B981] flex items-center gap-1">
+            <ShieldCheck className="h-3.5 w-3.5" />
+            <span>{user.emailVerified ? 'Vérifié via OTP Brevo' : 'Non vérifié'}</span>
+          </p>
+        </div>
+
+        <div className="border border-neutral-200 bg-[#F7F7F7] p-4 space-y-1">
+          <p className="text-[10px] font-bold uppercase tracking-widest text-neutral-500 flex items-center gap-1.5">
+            <Phone className="h-3.5 w-3.5" />
+            <span>Téléphone / WhatsApp</span>
+          </p>
+          <p className="text-sm font-bold">{user.phone || 'Non renseigné'}</p>
+          <p className="text-[11px] text-neutral-500">Alertes livreur Abidjan</p>
+        </div>
+
+        <div className="border border-neutral-200 bg-[#F7F7F7] p-4 space-y-1">
+          <p className="text-[10px] font-bold uppercase tracking-widest text-neutral-500 flex items-center gap-1.5">
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>Identité Zodiaque</span>
+          </p>
+          <p className="text-sm font-bold">
+            {userSign ? `${userSign.number} · ${userSign.nameFr}` : 'À sélectionner'}
+          </p>
+          <p className="text-[11px] text-neutral-500">
+            Membre depuis {new Date(user.createdAt).toLocaleDateString('fr-FR')}
+          </p>
+        </div>
+
+        <div className="border border-neutral-200 bg-[#F7F7F7] p-4 space-y-1">
+          <p className="text-[10px] font-bold uppercase tracking-widest text-neutral-500 flex items-center gap-1.5">
+            <Package className="h-3.5 w-3.5" />
+            <span>Activité</span>
+          </p>
+          <p className="text-sm font-bold">{orders.length} commande(s) · {user.addresses.length} adresse(s)</p>
+          <p className="text-[11px] text-neutral-500">{favProducts.length} favori(s)</p>
+        </div>
+      </div>
+
       <Tabs defaultValue="profil">
         <TabsList>
-          <TabsTrigger value="profil">Informations & Préférences</TabsTrigger>
+          <TabsTrigger value="profil">Informations & Sécurité</TabsTrigger>
           <TabsTrigger value="commandes">Mes Commandes ({orders.length})</TabsTrigger>
           <TabsTrigger value="adresses">Adresses ({user.addresses.length})</TabsTrigger>
           <TabsTrigger value="favoris">Favoris ({favProducts.length})</TabsTrigger>
         </TabsList>
 
-        <TabsContent value="profil" className="max-w-xl space-y-8">
-          <form onSubmit={handleSaveProfile} className="space-y-4">
+        <TabsContent value="profil" className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+          <form onSubmit={handleSaveProfile} className="lg:col-span-6 space-y-4">
             <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-neutral-600 mb-1.5">
                 Nom complet
@@ -289,27 +494,116 @@ function CompteDashboard({
             </Button>
           </form>
 
-          <div className="pt-8 border-t border-neutral-200 space-y-3">
-            <h3 className="text-xs font-bold uppercase tracking-widest text-[#E10600]">
-              Zone sensible
-            </h3>
-            {confirmDelete ? (
-              <div className="flex items-center gap-3">
-                <Button variant="accent" size="sm" onClick={handleDeleteAccount}>
-                  Confirmer la suppression définitive
-                </Button>
-                <Button variant="subtle" size="sm" onClick={() => setConfirmDelete(false)}>
-                  Annuler
-                </Button>
+          <div className="lg:col-span-6 space-y-6">
+            {/* Brevo OTP Verification & Password Security */}
+            {authProvider !== 'firebase' && (
+              <div className="border border-neutral-200 p-6 bg-[#F7F7F7] space-y-5">
+                <div className="space-y-1">
+                  <p className="text-xs font-bold uppercase tracking-wider flex items-center gap-2">
+                    <KeyRound className="h-4 w-4 text-[#E10600]" />
+                    <span>Sécurité & Codes OTP Brevo</span>
+                  </p>
+                  <p className="text-xs text-neutral-600">
+                    Protégez votre compte par vérification à 6 chiffres envoyée sur {user.email}.
+                  </p>
+                </div>
+
+                {!user.emailVerified && (
+                  <div className="p-4 bg-white border border-neutral-200 space-y-3">
+                    <p className="text-xs font-bold text-[#0A0A0A]">
+                      Vérifier votre adresse e-mail par OTP Brevo
+                    </p>
+                    {verifyOtpSent ? (
+                      <form onSubmit={handleConfirmVerifyEmailOtp} className="flex gap-2">
+                        <Input
+                          required
+                          maxLength={6}
+                          value={verifyCode}
+                          onChange={(e) => setVerifyCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                          placeholder="000000"
+                          className="font-mono text-center tracking-widest"
+                        />
+                        <Button type="submit" disabled={otpBusy}>
+                          Valider
+                        </Button>
+                      </form>
+                    ) : (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={otpBusy}
+                        onClick={() => void handleSendVerifyEmailOtp()}
+                      >
+                        Envoyer le code OTP Brevo
+                      </Button>
+                    )}
+                  </div>
+                )}
+
+                <div className="p-4 bg-white border border-neutral-200 space-y-3">
+                  <p className="text-xs font-bold text-[#0A0A0A]">
+                    Modifier mon mot de passe (avec OTP Brevo)
+                  </p>
+                  {pwOtpSent ? (
+                    <form onSubmit={handleConfirmPwOtp} className="space-y-2.5">
+                      <Input
+                        required
+                        maxLength={6}
+                        value={pwCode}
+                        onChange={(e) => setPwCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        placeholder="Code OTP à 6 chiffres"
+                        className="font-mono text-center tracking-widest"
+                      />
+                      <Input
+                        type="password"
+                        required
+                        minLength={6}
+                        value={pwNext}
+                        onChange={(e) => setPwNext(e.target.value)}
+                        placeholder="Nouveau mot de passe (6+ car.)"
+                      />
+                      <Button type="submit" size="sm" disabled={otpBusy}>
+                        Confirmer le nouveau mot de passe
+                      </Button>
+                    </form>
+                  ) : (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={otpBusy}
+                      onClick={() => void handleSendPwOtp()}
+                    >
+                      Recevoir un code OTP pour changer
+                    </Button>
+                  )}
+                </div>
               </div>
-            ) : (
-              <button
-                onClick={() => setConfirmDelete(true)}
-                className="text-xs font-semibold text-neutral-500 hover:text-[#E10600] underline cursor-pointer"
-              >
-                Supprimer mon compte
-              </button>
             )}
+
+            <div className="pt-4 border-t border-neutral-200 space-y-3">
+              <h3 className="text-xs font-bold uppercase tracking-widest text-[#E10600]">
+                Zone sensible
+              </h3>
+              {confirmDelete ? (
+                <div className="flex items-center gap-3">
+                  <Button variant="accent" size="sm" onClick={handleDeleteAccount}>
+                    Confirmer la suppression définitive
+                  </Button>
+                  <Button variant="subtle" size="sm" onClick={() => setConfirmDelete(false)}>
+                    Annuler
+                  </Button>
+                </div>
+              ) : (
+                <button
+                  onClick={() => setConfirmDelete(true)}
+                  className="text-xs font-semibold text-neutral-500 hover:text-[#E10600] underline cursor-pointer"
+                >
+                  Supprimer mon compte
+                </button>
+              )}
+            </div>
           </div>
         </TabsContent>
 
@@ -340,7 +634,7 @@ function CompteDashboard({
                   <Button asChild variant="outline" size="sm">
                     <Link href={`/suivi?code=${ord.trackingCode}`}>
                       <Package className="h-3.5 w-3.5" />
-                      <span>Suivre</span>
+                      <span>Suivre en direct</span>
                     </Link>
                   </Button>
                 </div>

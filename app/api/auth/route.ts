@@ -13,6 +13,7 @@ import {
   verifyPassword,
   writeStore,
 } from '@/lib/server-store';
+import { verifyOtpChallenge } from '@/lib/otp';
 import { verifyTurnstileToken } from '@/lib/turnstile';
 import { createServerSupabase, isSupabaseServerConfigured } from '@/lib/supabase/server';
 
@@ -96,6 +97,11 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Un compte existe déjà avec cet email.' }, { status: 409 });
     }
 
+    const otpCheck = verifyOtpChallenge(body.otpChallengeToken, email, 'register', body.otpCode);
+    if (!otpCheck.ok) {
+      return NextResponse.json({ error: otpCheck.error }, { status: 400 });
+    }
+
     const newUser = {
       id: `usr-${Date.now()}`,
       email,
@@ -103,6 +109,7 @@ export async function POST(req: NextRequest) {
       phone: body.phone ? String(body.phone).trim() : '',
       zodiacSign: body.zodiacSign ? String(body.zodiacSign) : undefined,
       role: 'customer' as const,
+      emailVerified: true,
       notifyDrops: true,
       notifyOrders: true,
       addresses: [],
@@ -118,6 +125,47 @@ export async function POST(req: NextRequest) {
       res,
       USER_COOKIE_NAME,
       signToken({ userId: newUser.id, role: 'customer' })
+    );
+    return res;
+  }
+
+  if (action === 'reset_password') {
+    const email = String(body.email || '').trim().toLowerCase();
+    const newPassword = String(body.newPassword || '');
+    if (!email || newPassword.length < 6) {
+      return NextResponse.json(
+        { error: 'Email et nouveau mot de passe (6+ caractères) requis.' },
+        { status: 400 }
+      );
+    }
+
+    const otpCheck = verifyOtpChallenge(
+      body.otpChallengeToken,
+      email,
+      'reset_password',
+      body.otpCode
+    );
+    if (!otpCheck.ok) {
+      return NextResponse.json({ error: otpCheck.error }, { status: 400 });
+    }
+
+    const userIdx = store.users.findIndex((u) => u.email === email);
+    if (userIdx === -1) {
+      return NextResponse.json(
+        { error: 'Aucun compte local trouvé pour cet email.' },
+        { status: 404 }
+      );
+    }
+
+    store.users[userIdx].passwordHash = hashPassword(newPassword);
+    store.users[userIdx].emailVerified = true;
+    await writeStore(store);
+
+    const res = NextResponse.json({ user: sanitizeUser(store.users[userIdx]) });
+    setSecureSessionCookie(
+      res,
+      USER_COOKIE_NAME,
+      signToken({ userId: store.users[userIdx].id, role: store.users[userIdx].role })
     );
     return res;
   }
@@ -220,6 +268,46 @@ export async function POST(req: NextRequest) {
     store.users[idx].addresses = store.users[idx].addresses.filter((a) => a.id !== addrId);
     await writeStore(store);
     return NextResponse.json({ user: sanitizeUser(store.users[idx]) });
+  }
+
+  if (action === 'verify_email') {
+    const target = store.users[idx];
+    const otpCheck = verifyOtpChallenge(
+      body.otpChallengeToken,
+      target.email,
+      'verify_email',
+      body.otpCode
+    );
+    if (!otpCheck.ok) {
+      return NextResponse.json({ error: otpCheck.error }, { status: 400 });
+    }
+    target.emailVerified = true;
+    await writeStore(store);
+    return NextResponse.json({ user: sanitizeUser(target) });
+  }
+
+  if (action === 'change_password_otp') {
+    const target = store.users[idx];
+    const newPassword = String(body.newPassword || '');
+    if (newPassword.length < 6) {
+      return NextResponse.json(
+        { error: 'Le nouveau mot de passe doit contenir au moins 6 caractères.' },
+        { status: 400 }
+      );
+    }
+    const otpCheck = verifyOtpChallenge(
+      body.otpChallengeToken,
+      target.email,
+      'reset_password',
+      body.otpCode
+    );
+    if (!otpCheck.ok) {
+      return NextResponse.json({ error: otpCheck.error }, { status: 400 });
+    }
+    target.passwordHash = hashPassword(newPassword);
+    target.emailVerified = true;
+    await writeStore(store);
+    return NextResponse.json({ ok: true, user: sanitizeUser(target) });
   }
 
   if (action === 'delete_account') {

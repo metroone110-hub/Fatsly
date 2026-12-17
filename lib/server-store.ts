@@ -37,7 +37,7 @@ const globalForSecret = globalThis as unknown as {
   __fatslySessionSecret?: string;
 };
 
-function getSessionSecret(): string {
+export function getSessionSecret(): string {
   if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16) {
     return process.env.SESSION_SECRET;
   }
@@ -396,6 +396,13 @@ async function readD1Store(): Promise<DatabaseState> {
     }
   }
 
+  let verifiedEmails = new Set<string>();
+  const verifiedRow = settingRows.find((s) => s.key === 'verified_emails');
+  if (verifiedRow) {
+    const parsedList = safeJsonParse<string[]>(verifiedRow.value_json, []);
+    verifiedEmails = new Set(parsedList.map((e) => e.toLowerCase()));
+  }
+
   const users: StoredUser[] = userRows.map((r) => ({
     id: String(r.id),
     email: String(r.email),
@@ -403,6 +410,7 @@ async function readD1Store(): Promise<DatabaseState> {
     phone: r.phone ? String(r.phone) : '',
     zodiacSign: r.zodiac_sign ? String(r.zodiac_sign) : undefined,
     role: (String(r.role) === 'admin' ? 'admin' : 'customer') as StoredUser['role'],
+    emailVerified: verifiedEmails.has(String(r.email).toLowerCase()),
     notifyDrops: Boolean(r.notify_drops),
     notifyOrders: Boolean(r.notify_orders),
     addresses: safeJsonParse<UserAddress[]>(r.addresses_json, []),
@@ -592,6 +600,14 @@ async function writeD1Store(state: DatabaseState): Promise<void> {
       ['admin_passcode_hash', JSON.stringify(state.adminPasscodeHash)]
     );
   }
+
+  const verifiedList = state.users
+    .filter((u) => u.emailVerified)
+    .map((u) => u.email.toLowerCase());
+  await d1Query(
+    `INSERT OR REPLACE INTO site_settings (key, value_json) VALUES (?, ?)`,
+    ['verified_emails', JSON.stringify(verifiedList)]
+  );
 
   const existingUserIds = await d1Query<{ id: string }>('SELECT id FROM users', []);
   const nextUserIds = new Set(state.users.map((u) => u.id));

@@ -28,13 +28,31 @@ function getAppOrigin(): string {
   return raw.replace(/\/+$/, '');
 }
 
+function resolveBrevoApiKey(): string {
+  const raw = process.env.BREVO_API_KEY?.trim() || '';
+  if (!raw) return '';
+  if (raw.startsWith('xkeysib-') || raw.startsWith('xsmtpsib-')) {
+    return raw;
+  }
+  try {
+    const decoded = Buffer.from(raw, 'base64').toString('utf8');
+    const parsed = JSON.parse(decoded) as { api_key?: string };
+    if (typeof parsed.api_key === 'string' && parsed.api_key.trim()) {
+      return parsed.api_key.trim();
+    }
+  } catch {
+    // Use raw value if not base64 MCP JSON
+  }
+  return raw;
+}
+
 async function sendBrevoEmail(params: {
   toEmail: string;
   toName?: string;
   subject: string;
   htmlContent: string;
 }): Promise<BrevoSendResult> {
-  const apiKey = process.env.BREVO_API_KEY?.trim();
+  const apiKey = resolveBrevoApiKey();
   if (!apiKey) {
     return { sent: false, skipped: true };
   }
@@ -308,6 +326,78 @@ export async function sendNewsletterWelcomeEmail(email: string): Promise<BrevoSe
   return sendBrevoEmail({
     toEmail: email,
     subject: 'Bienvenue chez FATSLY · Accès prioritaire Drops (-10% : FATSLY10)',
+    htmlContent: html,
+  });
+}
+
+export type OtpPurpose = 'register' | 'reset_password' | 'verify_email' | 'checkout';
+
+const OTP_PURPOSE_COPY: Record<
+  OtpPurpose,
+  { badge: string; title: string; subtitle: string; subject: string }
+> = {
+  register: {
+    badge: 'Création de compte FATSLY',
+    title: 'Confirmez votre adresse e-mail',
+    subtitle:
+      'Saisissez ce code à 6 chiffres pour finaliser votre inscription et accéder à votre profil membre FATSLY.',
+    subject: 'Code OTP FATSLY · Confirmez votre inscription',
+  },
+  reset_password: {
+    badge: 'Sécurité du compte',
+    title: 'Réinitialisation de mot de passe',
+    subtitle:
+      'Utilisez ce code de vérification à 6 chiffres pour définir un nouveau mot de passe sur votre compte FATSLY.',
+    subject: 'Code OTP FATSLY · Réinitialisation mot de passe',
+  },
+  verify_email: {
+    badge: 'Vérification e-mail',
+    title: 'Vérifiez votre e-mail membre',
+    subtitle:
+      'Confirmez votre adresse e-mail avec le code ci-dessous pour sécuriser votre profil et vos commandes.',
+    subject: 'Code OTP FATSLY · Vérification de votre e-mail',
+  },
+  checkout: {
+    badge: 'Sécurisation commande',
+    title: 'Code de validation rapide',
+    subtitle:
+      'Confirmez votre identité avec ce code à 6 chiffres pour valider votre commande ou profil client.',
+    subject: 'Code OTP FATSLY · Validation rapide',
+  },
+};
+
+export async function sendOtpEmail(params: {
+  toEmail: string;
+  code: string;
+  purpose: OtpPurpose;
+  recipientName?: string;
+}): Promise<BrevoSendResult> {
+  const copy = OTP_PURPOSE_COPY[params.purpose];
+  const greeting = params.recipientName
+    ? `Bonjour ${escapeHtml(params.recipientName)},`
+    : 'Bonjour,';
+
+  const html = wrapEmailLayout(
+    copy.subject,
+    `
+    <p style="font-size:11px;font-weight:700;letter-spacing:0.16em;text-transform:uppercase;color:#e10600;margin:0 0 8px 0;">${escapeHtml(copy.badge)}</p>
+    <h1 style="font-size:22px;font-weight:900;text-transform:uppercase;margin:0 0 12px 0;">${escapeHtml(copy.title)}</h1>
+    <p style="font-size:14px;line-height:1.6;color:#3f3f46;margin:0 0 20px 0;">
+      ${greeting} ${escapeHtml(copy.subtitle)}
+    </p>
+    <div style="background:#0a0a0a;color:#ffffff;padding:20px;text-align:center;font-family:monospace;font-size:32px;font-weight:900;letter-spacing:0.28em;margin-bottom:20px;">
+      ${escapeHtml(params.code)}
+    </div>
+    <p style="font-size:12px;color:#71717a;margin:0;">
+      Ce code est valable pendant <strong>10 minutes</strong>. Ne le partagez avec personne.
+    </p>
+  `
+  );
+
+  return sendBrevoEmail({
+    toEmail: params.toEmail,
+    toName: params.recipientName,
+    subject: `${copy.subject} (${params.code})`,
     htmlContent: html,
   });
 }
