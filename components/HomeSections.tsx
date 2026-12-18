@@ -19,6 +19,8 @@ import {
   Play,
   ShieldCheck,
   Shirt,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { useStore } from '@/lib/store-context';
 import { formatPrice, getT } from '@/lib/i18n';
@@ -93,8 +95,11 @@ const HOODIE_SHOWCASE_VARIANTS = [
 const HERO_SLIDES = [
   {
     id: 'campaign',
-    image: '/assets/products/hero-campaign.jpg',
-    alt: 'Campagne officielle FATSLY — Capuches Zippées Zodiaque',
+    videoUrl:
+      'https://pub-48765371e5c74b95803e9a0359b5c404.r2.dev/FATSLY_streetwear_fashion_commer%E2%80%A6_6ea59c9a.mp4',
+    poster: '/assets/products/hero-campaign.jpg',
+    labelFr: 'Film 01',
+    labelEn: 'Film 01',
     kickerFr: 'DROP 01 · COLLECTION ZODIAQUE',
     kickerEn: 'DROP 01 · ZODIAC COLLECTION',
     headlineFr: 'PORTE TON SIGNE.',
@@ -104,8 +109,11 @@ const HERO_SLIDES = [
   },
   {
     id: 'hoodies',
-    image: '/assets/products/hoodie-noir.jpg',
-    alt: 'Capsule Capuche Zippée FATSLY Noir & Coloris',
+    videoUrl:
+      'https://pub-48765371e5c74b95803e9a0359b5c404.r2.dev/Creating_streetwear_product_comm%E2%80%A6_522a86a5.mp4',
+    poster: '/assets/products/hoodie-noir.jpg',
+    labelFr: 'Film 02',
+    labelEn: 'Film 02',
     kickerFr: 'NOUVELLE CAPSULE · 6 COLORIS',
     kickerEn: 'NEW CAPSULE · 6 COLORWAYS',
     headlineFr: 'CAPUCHE ZIPPÉE 01.',
@@ -156,8 +164,11 @@ export function HomeSections() {
   const rootRef = useRef<HTMLDivElement>(null);
   const signsTrackRef = useRef<HTMLDivElement>(null);
 
+  const videoRefs = useRef<(HTMLVideoElement | null)[]>([]);
   const [heroPlaying, setHeroPlaying] = useState(true);
+  const [heroMuted, setHeroMuted] = useState(true);
   const [heroSlideIdx, setHeroSlideIdx] = useState(0);
+  const [videoProgress, setVideoProgress] = useState(0);
   const [activeHoodieIdx, setActiveHoodieIdx] = useState(0);
   const [hoodieViewMode, setHoodieViewMode] = useState<'photo' | '3d'>('photo');
 
@@ -166,15 +177,51 @@ export function HomeSections() {
   const [newsletterLoading, setNewsletterLoading] = useState(false);
   const [newsletterDone, setNewsletterDone] = useState(false);
 
-  // Subtle auto-cycling campaign backdrop (can be paused/played like Adidas hero video)
+  // Sync dual preloaded hero videos: play active film seamlessly, keep next buffered
   useEffect(() => {
-    if (!heroPlaying) return;
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    const timer = window.setInterval(() => {
-      setHeroSlideIdx((prev) => (prev + 1) % HERO_SLIDES.length);
-    }, 6000);
-    return () => window.clearInterval(timer);
-  }, [heroPlaying]);
+    videoRefs.current.forEach((vid, idx) => {
+      if (!vid) return;
+      vid.muted = heroMuted;
+      if (idx === heroSlideIdx) {
+        if (heroPlaying) {
+          const playPromise = vid.play();
+          if (playPromise && typeof playPromise.catch === 'function') {
+            playPromise.catch(() => {});
+          }
+        } else {
+          vid.pause();
+        }
+      } else {
+        vid.pause();
+        if (vid.currentTime > 0) {
+          try {
+            vid.currentTime = 0;
+          } catch {}
+        }
+      }
+    });
+  }, [heroSlideIdx, heroPlaying, heroMuted]);
+
+  const handleSelectHeroSlide = (idx: number) => {
+    if (idx === heroSlideIdx) return;
+    setVideoProgress(0);
+    setHeroSlideIdx(idx);
+    setHeroPlaying(true);
+  };
+
+  const handleHeroVideoEnded = (idx: number) => {
+    if (idx !== heroSlideIdx) return;
+    setVideoProgress(0);
+    setHeroSlideIdx((prev) => (prev + 1) % HERO_SLIDES.length);
+  };
+
+  const handleHeroTimeUpdate = (idx: number, e: React.SyntheticEvent<HTMLVideoElement>) => {
+    if (idx !== heroSlideIdx) return;
+    const vid = e.currentTarget;
+    if (vid.duration && Number.isFinite(vid.duration) && vid.duration > 0) {
+      setVideoProgress(Math.min(100, (vid.currentTime / vid.duration) * 100));
+    }
+  };
 
   useEffect(() => {
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -248,65 +295,101 @@ export function HomeSections() {
 
   return (
     <div ref={rootRef} className="bg-white text-[#0A0A0A]">
-      {/* 1. FULL-BLEED ADIDAS/NIKE-INSPIRED MOTION HERO */}
-      <section className="relative w-full h-[78vh] min-h-[540px] max-h-[820px] bg-[#111113] overflow-hidden">
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={activeSlide.id}
-            initial={{ opacity: 0.4, scale: 1.06 }}
-            animate={{
-              opacity: 1,
-              scale: heroPlaying ? 1.01 : 1,
-            }}
-            exit={{ opacity: 0.3 }}
-            transition={{ duration: 1.4, ease: [0.16, 1, 0.3, 1] }}
-            className="absolute inset-0"
-          >
-            <Image
-              src={activeSlide.image}
-              alt={activeSlide.alt}
-              fill
-              priority
-              sizes="100vw"
-              referrerPolicy="no-referrer"
-              className={cn(
-                'object-cover',
-                activeSlide.id === 'hoodies'
-                  ? 'object-center opacity-90 bg-[#F5F5F5]'
-                  : 'object-[center_25%]'
-              )}
-            />
-          </motion.div>
-        </AnimatePresence>
-
-        {/* Measured studio gradient scrim for crisp legibility */}
-        <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/25 to-black/15 pointer-events-none" />
-
-        {/* Top-Right Play/Pause & Slide Switcher (like Adidas mobile/desktop hero) */}
-        <div className="absolute top-5 right-5 sm:top-8 sm:right-10 z-20 flex items-center gap-2">
-          {HERO_SLIDES.map((s, idx) => (
-            <button
+      {/* 1. FULL-BLEED DUAL CAMPAIGN VIDEO HERO */}
+      <section className="relative w-full h-[78vh] min-h-[540px] max-h-[820px] bg-[#0A0A0A] overflow-hidden">
+        {HERO_SLIDES.map((s, idx) => {
+          const isActive = idx === heroSlideIdx;
+          return (
+            <video
               key={s.id}
-              onClick={() => setHeroSlideIdx(idx)}
-              aria-label={`Diapositive ${idx + 1}`}
+              ref={(el) => {
+                videoRefs.current[idx] = el;
+              }}
+              src={s.videoUrl}
+              poster={s.poster}
+              autoPlay={idx === 0}
+              muted={heroMuted}
+              playsInline
+              preload="auto"
+              disablePictureInPicture
+              onEnded={() => handleHeroVideoEnded(idx)}
+              onTimeUpdate={(e) => handleHeroTimeUpdate(idx, e)}
+              aria-hidden={!isActive}
               className={cn(
-                'h-1.5 transition-all cursor-pointer',
-                heroSlideIdx === idx ? 'w-8 bg-white' : 'w-4 bg-white/45 hover:bg-white/75'
+                'absolute inset-0 h-full w-full object-cover object-center transition-opacity duration-700 ease-out z-0',
+                isActive ? 'opacity-100' : 'opacity-0 pointer-events-none'
               )}
             />
-          ))}
-          <button
-            onClick={() => setHeroPlaying((p) => !p)}
-            aria-label={heroPlaying ? 'Mettre en pause la campagne' : 'Lire la campagne'}
-            className="ml-2 h-10 w-10 bg-black/45 hover:bg-black/70 backdrop-blur-sm text-white border border-white/25 flex items-center justify-center transition-colors cursor-pointer"
-          >
-            {heroPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-          </button>
+          );
+        })}
+
+        {/* Measured studio gradient scrim for crisp legibility over motion video */}
+        <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/25 to-black/20 pointer-events-none z-[1]" />
+
+        {/* Top-Right Video Progress Switcher, Mute & Play/Pause Controls */}
+        <div className="absolute top-4 right-4 sm:top-8 sm:right-10 z-20 flex items-center gap-3">
+          <div className="flex items-center gap-2 shrink-0" role="tablist" aria-label="Vidéos de campagne">
+            {HERO_SLIDES.map((s, idx) => {
+              const isActive = heroSlideIdx === idx;
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  onClick={() => handleSelectHeroSlide(idx)}
+                  aria-label={locale === 'fr' ? `Lire ${s.labelFr}` : `Play ${s.labelEn}`}
+                  className="relative h-5 flex items-center cursor-pointer group shrink-0"
+                >
+                  <span
+                    className={cn(
+                      'relative block h-1 overflow-hidden bg-white/35 transition-all',
+                      isActive ? 'w-12 sm:w-14' : 'w-6 sm:w-7 group-hover:bg-white/60'
+                    )}
+                  >
+                    <span
+                      className="absolute inset-y-0 left-0 bg-white transition-[width] duration-150 ease-linear"
+                      style={{
+                        width: isActive ? `${videoProgress}%` : idx < heroSlideIdx ? '100%' : '0%',
+                      }}
+                    />
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setHeroMuted((m) => !m)}
+              aria-label={heroMuted ? 'Activer le son' : 'Couper le son'}
+              className="h-9 w-9 sm:h-10 sm:w-10 shrink-0 bg-black/50 hover:bg-black/75 backdrop-blur-sm text-white border border-white/25 flex items-center justify-center transition-colors cursor-pointer"
+            >
+              {heroMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => setHeroPlaying((p) => !p)}
+              aria-label={heroPlaying ? 'Mettre en pause la vidéo' : 'Lire la vidéo'}
+              className="h-9 w-9 sm:h-10 sm:w-10 shrink-0 bg-black/50 hover:bg-black/75 backdrop-blur-sm text-white border border-white/25 flex items-center justify-center transition-colors cursor-pointer"
+            >
+              {heroPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+            </button>
+          </div>
         </div>
 
         {/* Lower-Left Editorial Boxed Copy & Clear Action CTAs */}
         <div className="relative z-10 h-full max-w-[1440px] mx-auto px-5 sm:px-8 lg:px-12 pb-10 sm:pb-14 flex flex-col justify-end items-start">
-          <div className="space-y-3 max-w-2xl">
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={activeSlide.id}
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+              className="space-y-3 max-w-2xl"
+            >
             <span className="inline-block bg-[#E10600] text-white px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.2em]">
               {locale === 'fr' ? activeSlide.kickerFr : activeSlide.kickerEn}
             </span>
@@ -322,7 +405,8 @@ export function HomeSections() {
                 {locale === 'fr' ? activeSlide.subFr : activeSlide.subEn}
               </p>
             </div>
-          </div>
+            </motion.div>
+          </AnimatePresence>
 
           <div className="mt-5 flex flex-wrap items-center gap-2.5">
             <Link
