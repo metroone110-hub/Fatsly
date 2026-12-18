@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 import {
   KeyRound,
@@ -43,7 +44,7 @@ function CompteDashboard({
   setUser: (u: UserProfile | null, provider?: 'firebase' | 'local' | null) => void;
 }) {
   const router = useRouter();
-  const { currency, favorites, products } = useStore();
+  const { currency, favorites, products, toggleFavorite } = useStore();
   const [orders, setOrders] = useState<Order[]>([]);
 
   const [fullNameState, setFullName] = useState<string | null>(null);
@@ -712,14 +713,71 @@ function CompteDashboard({
         </TabsContent>
 
         <TabsContent value="favoris">
-          <div className="flex items-center justify-between mb-4">
-            <p className="text-sm text-neutral-600">
-              {favProducts.length} pièce(s) enregistrée(s).
-            </p>
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-6">
+            <div>
+              <p className="text-sm font-semibold text-[#0A0A0A]">
+                {favProducts.length} pièce(s) enregistrée(s) sur votre compte.
+              </p>
+              <p className="text-xs text-[#10B981] flex items-center gap-1 mt-0.5">
+                <ShieldCheck className="h-3.5 w-3.5" />
+                <span>Visibles uniquement par {user.email} (sync temps réel)</span>
+              </p>
+            </div>
             <Button asChild variant="outline" size="sm">
               <Link href="/favoris">Ouvrir la page Favoris</Link>
             </Button>
           </div>
+
+          {favProducts.length === 0 ? (
+            <div className="border border-neutral-200 p-10 text-center text-sm text-neutral-500">
+              Aucun favori enregistré sur ce compte pour le moment.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {favProducts.map((product) => (
+                <div
+                  key={product.id}
+                  className="border border-neutral-200 bg-white p-4 flex flex-col justify-between gap-3"
+                >
+                  <Link href={`/produit/${product.slug}`} className="space-y-2 group">
+                    <div className="relative aspect-[4/3] bg-[#F7F7F7] overflow-hidden flex items-center justify-center">
+                      {product.images[0] ? (
+                        <Image
+                          src={product.images[0]}
+                          alt={product.nameFr}
+                          fill
+                          sizes="(max-width: 640px) 100vw, 33vw"
+                          referrerPolicy="no-referrer"
+                          className="object-contain p-3 group-hover:scale-105 transition-transform"
+                        />
+                      ) : (
+                        <span className="font-display text-2xl font-extrabold text-neutral-300">
+                          {product.signNumber || 'FS'}
+                        </span>
+                      )}
+                    </div>
+                    <div>
+                      <p className="text-sm font-bold text-[#0A0A0A] group-hover:underline">
+                        {product.nameFr}
+                      </p>
+                      <p className="text-xs text-neutral-600 tabular-nums mt-0.5">
+                        {formatPrice(product.priceFcfa, currency)}
+                      </p>
+                    </div>
+                  </Link>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => toggleFavorite(product.id)}
+                    className="w-full text-xs"
+                  >
+                    Retirer des favoris
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
         </TabsContent>
       </Tabs>
     </div>

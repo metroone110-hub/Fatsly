@@ -41,10 +41,12 @@ export function TurnstileWidget({
   onToken,
   className = '',
   compact = false,
+  resetSignal = 0,
 }: {
   onToken: (token: string) => void;
   className?: string;
   compact?: boolean;
+  resetSignal?: number;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const onTokenRef = useRef(onToken);
@@ -114,6 +116,16 @@ export function TurnstileWidget({
       }
     };
   }, [siteKey]);
+
+  useEffect(() => {
+    if (!resetSignal) return;
+    onTokenRef.current('');
+    if (widgetIdRef.current && window.turnstile) {
+      try {
+        window.turnstile.reset(widgetIdRef.current);
+      } catch {}
+    }
+  }, [resetSignal]);
 
   if (siteKey === null) return null;
 

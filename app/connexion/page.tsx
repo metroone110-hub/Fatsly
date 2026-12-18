@@ -52,6 +52,11 @@ export default function ConnexionPage() {
 
   const [loginTurnstile, setLoginTurnstile] = useState('');
   const [regTurnstile, setRegTurnstile] = useState('');
+  const [loginTurnstileReset, setLoginTurnstileReset] = useState(0);
+  const [regTurnstileReset, setRegTurnstileReset] = useState(0);
+  const [showResendTurnstile, setShowResendTurnstile] = useState(false);
+  const [resendTurnstile, setResendTurnstile] = useState('');
+  const [resendTurnstileReset, setResendTurnstileReset] = useState(0);
   const [loading, setLoading] = useState(false);
 
   const handleLogout = async () => {
@@ -276,6 +281,7 @@ export default function ConnexionPage() {
       });
       const data = await res.json();
       if (!res.ok) {
+        setLoginTurnstileReset((n) => n + 1);
         toast.error(data.error || 'Email ou mot de passe incorrect.');
       } else {
         setUser(data.user, 'local');
@@ -307,9 +313,11 @@ export default function ConnexionPage() {
       ]);
       const data = await otpRes.json();
       if (!otpRes.ok) {
+        setLoginTurnstileReset((n) => n + 1);
         toast.error(data.error || 'Envoi OTP impossible.');
         return;
       }
+      setLoginTurnstile('');
       setForgotChallenge(data.challengeToken);
       setForgotOtpSent(true);
       toast.success(`Code OTP envoyé par e-mail via Brevo à ${loginEmail}.`);
@@ -350,12 +358,13 @@ export default function ConnexionPage() {
     }
   };
 
-  const handleRequestRegisterOtp = async (e: React.FormEvent) => {
+  const handleRequestRegisterOtp = async (e: React.FormEvent, isResend = false) => {
     e.preventDefault();
     if (!regName.trim() || !regEmail.trim() || regPassword.length < 6 || !acceptedTerms) {
       toast.error('Complétez tous les champs requis et acceptez les conditions.');
       return;
     }
+    const tokenToSend = isResend ? resendTurnstile : regTurnstile;
     setLoading(true);
     try {
       const res = await fetch('/api/otp', {
@@ -365,14 +374,23 @@ export default function ConnexionPage() {
           email: regEmail,
           name: regName,
           purpose: 'register',
-          turnstileToken: regTurnstile || undefined,
+          turnstileToken: tokenToSend || undefined,
         }),
       });
       const data = await res.json();
       if (!res.ok) {
+        if (isResend) {
+          setShowResendTurnstile(true);
+          setResendTurnstileReset((n) => n + 1);
+        } else {
+          setRegTurnstileReset((n) => n + 1);
+        }
         toast.error(data.error || 'Envoi du code OTP impossible.');
         return;
       }
+      setRegTurnstile('');
+      setResendTurnstile('');
+      setShowResendTurnstile(false);
       setRegChallenge(data.challengeToken);
       setRegOtpSent(true);
       toast.success(`Code OTP à 6 chiffres envoyé à ${regEmail} via Brevo.`);
@@ -400,7 +418,6 @@ export default function ConnexionPage() {
           acceptedTerms,
           otpChallengeToken: regChallenge,
           otpCode: regOtpCode,
-          turnstileToken: regTurnstile || undefined,
         }),
       });
       const data = await res.json();
@@ -584,7 +601,11 @@ export default function ConnexionPage() {
                   </button>
                 </div>
 
-                <TurnstileWidget onToken={setLoginTurnstile} compact />
+                <TurnstileWidget
+                  onToken={setLoginTurnstile}
+                  resetSignal={loginTurnstileReset}
+                  compact
+                />
 
                 <Button type="submit" disabled={loading} size="lg" className="w-full">
                   {loading ? 'Connexion...' : 'Se connecter'}
@@ -639,10 +660,25 @@ export default function ConnexionPage() {
                   {loading ? 'Création...' : 'Vérifier le code & Créer mon compte'}
                 </Button>
 
+                {showResendTurnstile && (
+                  <div className="p-3 bg-[#F7F7F7] border border-neutral-200 space-y-2">
+                    <p className="text-[11px] font-medium text-neutral-600">
+                      Validez le contrôle anti-bot ci-dessous pour recevoir un nouveau code :
+                    </p>
+                    <TurnstileWidget
+                      onToken={setResendTurnstile}
+                      resetSignal={resendTurnstileReset}
+                      compact
+                    />
+                  </div>
+                )}
+
                 <div className="flex items-center justify-between text-xs pt-1">
                   <button
                     type="button"
-                    onClick={(e) => void handleRequestRegisterOtp(e as unknown as React.FormEvent)}
+                    onClick={(e) =>
+                      void handleRequestRegisterOtp(e as unknown as React.FormEvent, true)
+                    }
                     disabled={loading}
                     className="underline text-neutral-600 hover:text-[#0A0A0A] cursor-pointer"
                   >
@@ -653,6 +689,9 @@ export default function ConnexionPage() {
                     onClick={() => {
                       setRegOtpSent(false);
                       setRegOtpCode('');
+                      setShowResendTurnstile(false);
+                      setResendTurnstile('');
+                      setRegTurnstileReset((n) => n + 1);
                     }}
                     className="underline text-neutral-500 hover:text-[#0A0A0A] cursor-pointer"
                   >
@@ -746,7 +785,11 @@ export default function ConnexionPage() {
                   </span>
                 </label>
 
-                <TurnstileWidget onToken={setRegTurnstile} compact />
+                <TurnstileWidget
+                  onToken={setRegTurnstile}
+                  resetSignal={regTurnstileReset}
+                  compact
+                />
 
                 <Button type="submit" disabled={loading} size="lg" className="w-full">
                   {loading ? 'Envoi du code OTP...' : 'Recevoir le code OTP par e-mail'}

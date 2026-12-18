@@ -66,6 +66,50 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidUserFavorite(data, userId, productId) {
+      return data.keys().hasAll(['ownerId', 'productId', 'userEmail', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'productId', 'userEmail', 'createdAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId == userId
+        && data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 128 && data.productId == productId
+        && data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 200
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUserCartItem(data, userId, itemKey) {
+      return data.keys().hasAll(['ownerId', 'itemKey', 'productId', 'slug', 'nameFr', 'nameEn', 'priceFcfa', 'size', 'color', 'quantity', 'category', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'itemKey', 'productId', 'slug', 'nameFr', 'nameEn', 'priceFcfa', 'size', 'color', 'quantity', 'image', 'category', 'signNumber', 'accentColor', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId == userId
+        && data.itemKey is string && data.itemKey.size() >= 1 && data.itemKey.size() <= 128 && data.itemKey == itemKey
+        && data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 128 && isValidId(data.productId)
+        && data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 120
+        && data.nameFr is string && data.nameFr.size() >= 1 && data.nameFr.size() <= 140
+        && data.nameEn is string && data.nameEn.size() >= 1 && data.nameEn.size() <= 140
+        && data.priceFcfa is number && data.priceFcfa >= 0 && data.priceFcfa <= 5000000
+        && data.size is string && data.size.size() >= 1 && data.size.size() <= 24
+        && data.color is string && data.color.size() >= 1 && data.color.size() <= 48
+        && data.quantity is number && data.quantity >= 1 && data.quantity <= 20
+        && (!('image' in data) || (data.image is string && data.image.size() <= 500))
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 32
+        && (!('signNumber' in data) || (data.signNumber is string && data.signNumber.size() <= 12))
+        && (!('accentColor' in data) || (data.accentColor is string && data.accentColor.size() <= 16))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserOrderSummary(data, userId, orderId) {
+      return data.keys().hasAll(['ownerId', 'orderId', 'trackingCode', 'customerEmail', 'status', 'totalFcfa', 'itemCount', 'city', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'orderId', 'trackingCode', 'customerEmail', 'status', 'totalFcfa', 'itemCount', 'city', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId == userId
+        && data.orderId is string && data.orderId.size() >= 1 && data.orderId.size() <= 128 && data.orderId == orderId
+        && data.trackingCode is string && data.trackingCode.size() >= 1 && data.trackingCode.size() <= 64
+        && data.customerEmail is string && data.customerEmail.size() >= 3 && data.customerEmail.size() <= 200
+        && data.status in ['en_attente', 'payee', 'expediee', 'livree', 'annulee']
+        && data.totalFcfa is number && data.totalFcfa >= 0 && data.totalFcfa <= 50000000
+        && data.itemCount is number && data.itemCount >= 1 && data.itemCount <= 200
+        && data.city is string && data.city.size() >= 1 && data.city.size() <= 80
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     match /test/connection {
       allow get: if true;
     }
@@ -107,6 +151,65 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'fullName', 'phone', 'city', 'commune', 'street', 'country', 'isDefault']);
         allow delete: if isValidId(userId) && isValidId(addressId) && (isOwner(userId) || isAdmin());
+      }
+
+      match /favorites/{productId} {
+        allow get: if isValidId(userId) && isValidId(productId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin()) && resource.data.ownerId == userId;
+        allow create: if isValidId(userId)
+          && isValidId(productId)
+          && isVerifiedUser()
+          && isOwner(userId)
+          && isValidUserFavorite(incoming(), userId, productId)
+          && incoming().userEmail == request.auth.token.email
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(productId) && (isOwner(userId) || isAdmin());
+      }
+
+      match /cart/{itemKey} {
+        allow get: if isValidId(userId) && isValidId(itemKey) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin()) && resource.data.ownerId == userId;
+        allow create: if isValidId(userId)
+          && isValidId(itemKey)
+          && isVerifiedUser()
+          && isOwner(userId)
+          && isValidUserCartItem(incoming(), userId, itemKey)
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(itemKey)
+          && isVerifiedUser()
+          && (isOwner(userId) || isAdmin())
+          && isValidUserCartItem(incoming(), userId, itemKey)
+          && incoming().ownerId == existing().ownerId
+          && incoming().itemKey == existing().itemKey
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'priceFcfa', 'image', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(itemKey) && (isOwner(userId) || isAdmin());
+      }
+
+      match /orders/{orderId} {
+        allow get: if isValidId(userId) && isValidId(orderId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin()) && resource.data.ownerId == userId;
+        allow create: if isValidId(userId)
+          && isValidId(orderId)
+          && isVerifiedUser()
+          && isOwner(userId)
+          && isValidUserOrderSummary(incoming(), userId, orderId)
+          && incoming().customerEmail == request.auth.token.email
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(orderId)
+          && isVerifiedUser()
+          && isAdmin()
+          && isValidUserOrderSummary(incoming(), userId, orderId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().orderId == existing().orderId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(orderId) && (isOwner(userId) || isAdmin());
       }
     }
   }

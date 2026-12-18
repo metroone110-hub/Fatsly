@@ -1,14 +1,20 @@
 'use client';
 
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
 import { toast } from 'sonner';
 import { INITIAL_PRODUCTS } from './catalog-data';
 import {
   auth,
+  clearFirebaseCart,
   consumeGoogleRedirectResult,
   formatFirebaseAuthError,
+  removeFirebaseCartItem,
+  setFirebaseFavorite,
+  subscribeFirebaseCart,
+  subscribeFirebaseFavorites,
   syncFirebaseUserProfile,
+  upsertFirebaseCartItem,
 } from './firebase';
 import { ExchangeRatesSnapshot, setLiveExchangeRates } from './i18n';
 import { CartItem, Currency, Locale, Product, UserProfile } from './types';
@@ -42,6 +48,7 @@ interface StoreContextValue {
   applyPromoCode: (code: string) => Promise<{ ok: boolean; message: string }>;
   favorites: string[];
   toggleFavorite: (productId: string) => void;
+  favoritesSynced: boolean;
   user: UserProfile | null;
   authProvider: 'firebase' | 'local' | null;
   authReady: boolean;
@@ -52,6 +59,9 @@ interface StoreContextValue {
   isAuthModalOpen: boolean;
   setAuthModalOpen: (open: boolean) => void;
 }
+
+const GUEST_CART_KEY = 'fatsly_guest_cart';
+const GUEST_FAVS_KEY = 'fatsly_guest_favorites';
 
 const StoreContext = createContext<StoreContextValue | null>(null);
 
@@ -76,20 +86,60 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [promoCode, setPromoCode] = useState('');
   const [promoDiscountPercent, setPromoDiscountPercent] = useState(0);
   const [favorites, setFavorites] = useState<string[]>([]);
+  const [favoritesSynced, setFavoritesSynced] = useState(false);
   const [user, setUserState] = useState<UserProfile | null>(null);
   const [authProvider, setAuthProvider] = useState<'firebase' | 'local' | null>(null);
+  const [firebaseUid, setFirebaseUid] = useState<string | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [isSearchOpen, setSearchOpen] = useState(false);
   const [isAuthModalOpen, setAuthModalOpen] = useState(false);
   const [hydrated, setHydrated] = useState(false);
+
+  const cartRef = useRef<CartItem[]>([]);
+  const favoritesRef = useRef<string[]>([]);
+  const userRef = useRef<UserProfile | null>(null);
+  const fbUidRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    cartRef.current = cart;
+  }, [cart]);
+  useEffect(() => {
+    favoritesRef.current = favorites;
+  }, [favorites]);
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
+  useEffect(() => {
+    fbUidRef.current = firebaseUid;
+  }, [firebaseUid]);
 
   const setUser = useCallback(
     (nextUser: UserProfile | null, provider?: 'firebase' | 'local' | null) => {
       setUserState(nextUser);
       if (nextUser === null) {
         setAuthProvider(null);
-      } else if (provider !== undefined) {
-        setAuthProvider(provider);
+        setFirebaseUid(null);
+        setFavorites([]);
+        setCart([]);
+        setFavoritesSynced(false);
+        try {
+          localStorage.removeItem(GUEST_FAVS_KEY);
+          localStorage.removeItem(GUEST_CART_KEY);
+          localStorage.removeItem('fatsly_favorites');
+          localStorage.removeItem('fatsly_cart');
+        } catch {}
+      } else {
+        if (provider !== undefined) {
+          setAuthProvider(provider);
+        }
+        if (provider === 'firebase') {
+          const activeUid =
+            auth.currentUser?.uid ||
+            (nextUser.id.startsWith('fb-') ? nextUser.id.slice(3) : nextUser.id);
+          setFirebaseUid(activeUid);
+        } else if (provider === 'local') {
+          setFirebaseUid(null);
+        }
       }
     },
     []
@@ -118,16 +168,20 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const data = await res.json();
       if (data.user) {
         setUserState(data.user);
-        setAuthProvider(String(data.user.id || '').startsWith('fb-') ? 'firebase' : 'local');
+        const isFb = String(data.user.id || '').startsWith('fb-');
+        setAuthProvider(isFb ? 'firebase' : 'local');
+        setFirebaseUid(isFb ? String(data.user.id).slice(3) : null);
       } else {
         setUserState(null);
         setAuthProvider(null);
+        setFirebaseUid(null);
       }
     } catch {
       // Ignore network errors
     }
   }, []);
 
+  // Auth listener & Firebase -> backend session bridge
   useEffect(() => {
     void consumeGoogleRedirectResult().catch((err) => {
       const formatted = formatFirebaseAuthError(err);
@@ -192,6 +246,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
         setUserState(fbProfile);
         setAuthProvider('firebase');
+        setFirebaseUid(fbUser.uid);
       } else {
         await refreshUser();
       }
@@ -200,15 +255,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     return unsubscribe;
   }, [refreshUser]);
 
+  // Initial client preferences & guest cart/favorites (only when logged out)
   useEffect(() => {
     Promise.resolve().then(() => {
       try {
-        const savedCart = localStorage.getItem('fatsly_cart');
-        const savedFavs = localStorage.getItem('fatsly_favorites');
+        // Clear old shared cross-account keys so previous users' likes never bleed into other accounts
+        localStorage.removeItem('fatsly_favorites');
+        localStorage.removeItem('fatsly_cart');
+
         const savedLocale = localStorage.getItem('fatsly_locale') as Locale | null;
         const savedCurrency = localStorage.getItem('fatsly_currency') as Currency | null;
-        if (savedCart) setCart(JSON.parse(savedCart));
-        if (savedFavs) setFavorites(JSON.parse(savedFavs));
         if (savedLocale === 'fr' || savedLocale === 'en') setLocaleState(savedLocale);
         if (savedCurrency === 'FCFA' || savedCurrency === 'EUR' || savedCurrency === 'USD') {
           setCurrencyState(savedCurrency);
@@ -236,19 +292,91 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     });
   }, [refreshProducts]);
 
-  useEffect(() => {
-    if (!hydrated) return;
-    try {
-      localStorage.setItem('fatsly_cart', JSON.stringify(cart));
-    } catch {}
-  }, [cart, hydrated]);
+  // Real-time account-scoped favorites & cart sync (Firestore onSnapshot + server DB mirror)
+  const activeUserId = user?.id || null;
+  const activeEmailVerified = Boolean(auth.currentUser?.emailVerified && firebaseUid && auth.currentUser?.uid === firebaseUid);
 
   useEffect(() => {
-    if (!hydrated) return;
+    if (!authReady) return;
+
+    // Logged-out visitor: strictly local guest session storage (never mixed with any account)
+    if (!activeUserId) {
+      Promise.resolve().then(() => {
+        setFavoritesSynced(false);
+        try {
+          const savedCart = localStorage.getItem(GUEST_CART_KEY);
+          const savedFavs = localStorage.getItem(GUEST_FAVS_KEY);
+          setCart(savedCart ? (JSON.parse(savedCart) as CartItem[]) : []);
+          setFavorites(savedFavs ? (JSON.parse(savedFavs) as string[]) : []);
+        } catch {
+          setCart([]);
+          setFavorites([]);
+        }
+      });
+      return;
+    }
+
+    let cancelled = false;
+    const unsubs: Array<() => void> = [];
+
+    // 1. Always load authoritative server DB record for this specific userId
+    void fetch('/api/account-data', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { favorites?: string[]; cart?: CartItem[] } | null) => {
+        if (cancelled || !data) return;
+        if (Array.isArray(data.favorites)) {
+          setFavorites(data.favorites);
+        }
+        if (Array.isArray(data.cart)) {
+          setCart(data.cart);
+        }
+        setFavoritesSynced(true);
+      })
+      .catch(() => {});
+
+    // 2. When signed in with a verified Firebase (Gmail) account, attach real-time Firestore listeners
+    if (firebaseUid && activeEmailVerified) {
+      const unsubFavs = subscribeFirebaseFavorites(firebaseUid, (ids) => {
+        if (cancelled) return;
+        setFavorites(ids);
+        setFavoritesSynced(true);
+      });
+      const unsubCart = subscribeFirebaseCart(firebaseUid, (items) => {
+        if (cancelled) return;
+        setCart(items);
+      });
+      unsubs.push(unsubFavs, unsubCart);
+    }
+
+    return () => {
+      cancelled = true;
+      unsubs.forEach((fn) => fn());
+    };
+  }, [authReady, activeUserId, firebaseUid, activeEmailVerified]);
+
+  // Persist guest changes only when logged out
+  useEffect(() => {
+    if (!hydrated || !authReady || activeUserId) return;
     try {
-      localStorage.setItem('fatsly_favorites', JSON.stringify(favorites));
+      localStorage.setItem(GUEST_CART_KEY, JSON.stringify(cart));
     } catch {}
-  }, [favorites, hydrated]);
+  }, [cart, hydrated, authReady, activeUserId]);
+
+  useEffect(() => {
+    if (!hydrated || !authReady || activeUserId) return;
+    try {
+      localStorage.setItem(GUEST_FAVS_KEY, JSON.stringify(favorites));
+    } catch {}
+  }, [favorites, hydrated, authReady, activeUserId]);
+
+  const syncServerCart = useCallback((nextCart: CartItem[]) => {
+    if (!userRef.current) return;
+    void fetch('/api/account-data', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'set_cart', cart: nextCart }),
+    }).catch(() => {});
+  }, []);
 
   const setLocale = (loc: Locale) => {
     setLocaleState(loc);
@@ -264,64 +392,124 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     } catch {}
   };
 
-  const addToCart = useCallback((item: CartItem) => {
-    setCart((prev) => {
+  const addToCart = useCallback(
+    (item: CartItem) => {
+      const prev = cartRef.current;
       const idx = prev.findIndex(
         (c) =>
           c.productId === item.productId &&
           c.size === item.size &&
           c.color === item.color
       );
+      let nextItem: CartItem;
+      let nextCart: CartItem[];
       if (idx >= 0) {
-        const updated = [...prev];
-        updated[idx] = { ...updated[idx], quantity: updated[idx].quantity + item.quantity };
-        return updated;
+        nextItem = {
+          ...prev[idx],
+          quantity: Math.min(20, prev[idx].quantity + item.quantity),
+        };
+        nextCart = [...prev];
+        nextCart[idx] = nextItem;
+      } else {
+        nextItem = { ...item, quantity: Math.max(1, Math.min(20, item.quantity)) };
+        nextCart = [...prev, nextItem];
       }
-      return [...prev, item];
-    });
-    setCartOpen(true);
-  }, []);
+
+      setCart(nextCart);
+      setCartOpen(true);
+
+      if (userRef.current) {
+        syncServerCart(nextCart);
+        const uid = fbUidRef.current;
+        if (uid && auth.currentUser?.emailVerified && auth.currentUser.uid === uid) {
+          void upsertFirebaseCartItem(uid, nextItem).catch(() => {});
+        }
+      }
+    },
+    [syncServerCart]
+  );
 
   const updateQuantity = useCallback(
     (productId: string, size: string, color: string, delta: number) => {
-      setCart((prev) =>
-        prev
-          .map((item) => {
-            if (
-              item.productId === productId &&
-              item.size === size &&
-              item.color === color
-            ) {
-              return { ...item, quantity: Math.max(0, item.quantity + delta) };
+      const prev = cartRef.current;
+      let modifiedItem: CartItem | null = null;
+      let removed = false;
+
+      const nextCart = prev
+        .map((item) => {
+          if (
+            item.productId === productId &&
+            item.size === size &&
+            item.color === color
+          ) {
+            const nextQty = Math.min(20, Math.max(0, item.quantity + delta));
+            if (nextQty <= 0) {
+              removed = true;
+              return { ...item, quantity: 0 };
             }
-            return item;
-          })
-          .filter((item) => item.quantity > 0)
-      );
+            modifiedItem = { ...item, quantity: nextQty };
+            return modifiedItem;
+          }
+          return item;
+        })
+        .filter((item) => item.quantity > 0);
+
+      setCart(nextCart);
+
+      if (userRef.current) {
+        syncServerCart(nextCart);
+        const uid = fbUidRef.current;
+        if (uid && auth.currentUser?.emailVerified && auth.currentUser.uid === uid) {
+          if (removed) {
+            void removeFirebaseCartItem(uid, productId, size, color).catch(() => {});
+          } else if (modifiedItem) {
+            void upsertFirebaseCartItem(uid, modifiedItem).catch(() => {});
+          }
+        }
+      }
     },
-    []
+    [syncServerCart]
   );
 
   const removeFromCart = useCallback(
     (productId: string, size: string, color: string) => {
-      setCart((prev) =>
-        prev.filter(
-          (item) =>
-            !(
-              item.productId === productId &&
-              item.size === size &&
-              item.color === color
-            )
-        )
+      const nextCart = cartRef.current.filter(
+        (item) =>
+          !(
+            item.productId === productId &&
+            item.size === size &&
+            item.color === color
+          )
       );
+      setCart(nextCart);
+
+      if (userRef.current) {
+        syncServerCart(nextCart);
+        const uid = fbUidRef.current;
+        if (uid && auth.currentUser?.emailVerified && auth.currentUser.uid === uid) {
+          void removeFirebaseCartItem(uid, productId, size, color).catch(() => {});
+        }
+      }
     },
-    []
+    [syncServerCart]
   );
 
   const clearCart = useCallback(() => {
     setCart([]);
     setPromoCode('');
     setPromoDiscountPercent(0);
+
+    if (userRef.current) {
+      void fetch('/api/account-data', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'clear_cart' }),
+      }).catch(() => {});
+      const uid = fbUidRef.current;
+      if (uid && auth.currentUser?.emailVerified && auth.currentUser.uid === uid) {
+        void clearFirebaseCart(uid).catch(() => {});
+      }
+    }
   }, []);
 
   const applyPromoCode = useCallback(async (code: string) => {
@@ -346,11 +534,35 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const toggleFavorite = useCallback((productId: string) => {
-    setFavorites((prev) =>
-      prev.includes(productId)
-        ? prev.filter((id) => id !== productId)
-        : [...prev, productId]
-    );
+    const prev = favoritesRef.current;
+    const isCurrentlyFav = prev.includes(productId);
+    const nextLiked = !isCurrentlyFav;
+    const nextFavs = nextLiked
+      ? [...prev, productId]
+      : prev.filter((id) => id !== productId);
+
+    setFavorites(nextFavs);
+
+    const activeUser = userRef.current;
+    if (!activeUser) {
+      if (nextLiked) {
+        toast.info('Connectez-vous pour enregistrer ce favori sur votre compte.');
+      }
+      return;
+    }
+
+    // 1. Server DB persistence scoped to authenticated userId
+    void fetch('/api/account-data', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'toggle_favorite', productId }),
+    }).catch(() => {});
+
+    // 2. Real-time Firestore persistence scoped to /users/{uid}/favorites/{productId}
+    const uid = fbUidRef.current;
+    if (uid && auth.currentUser?.emailVerified && auth.currentUser.uid === uid) {
+      void setFirebaseFavorite(uid, productId, nextLiked).catch(() => {});
+    }
   }, []);
 
   const dismissAnnouncement = useCallback(() => {
@@ -382,6 +594,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         applyPromoCode,
         favorites,
         toggleFavorite,
+        favoritesSynced,
         user,
         authProvider,
         authReady,

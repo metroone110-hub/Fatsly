@@ -12,6 +12,7 @@ import { MobileMoneyProvider, PaymentMethod, ShippingCoordinates } from '@/lib/t
 import { MobileMoneyBadge } from '@/components/PaymentLogos';
 import { DeliveryMapPicker } from '@/components/DeliveryMapPicker';
 import { TurnstileWidget } from '@/components/TurnstileWidget';
+import { recordFirebaseOrderSummary } from '@/lib/firebase';
 import { toast } from 'sonner';
 
 export default function CheckoutPage() {
@@ -115,6 +116,10 @@ export default function CheckoutPage() {
 
       if (data.createdUser) {
         setUser(data.createdUser, 'local');
+      }
+
+      if (data.order) {
+        void recordFirebaseOrderSummary(data.order).catch(() => {});
       }
 
       clearCart();

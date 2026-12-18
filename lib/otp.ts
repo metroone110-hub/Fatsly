@@ -7,6 +7,7 @@ interface OtpTokenPayload {
   purpose: OtpPurpose;
   salt: string;
   codeHash: string;
+  turnstileVerified?: boolean;
   exp: number;
 }
 
@@ -23,7 +24,8 @@ function hashOtpCode(salt: string, code: string): string {
 export async function createOtpChallenge(
   email: string,
   purpose: OtpPurpose,
-  code: string
+  code: string,
+  turnstileVerified = false
 ): Promise<string> {
   const secret = await getSessionSecret();
   const salt = crypto.randomBytes(12).toString('hex');
@@ -32,6 +34,7 @@ export async function createOtpChallenge(
     purpose,
     salt,
     codeHash: hashOtpCode(salt, code),
+    turnstileVerified: Boolean(turnstileVerified),
     exp: Date.now() + OTP_TTL_MS,
   };
   const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
@@ -47,7 +50,7 @@ export async function verifyOtpChallenge(
   email: string,
   purpose: OtpPurpose,
   submittedCode: string | undefined
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; error?: string; turnstileVerified?: boolean }> {
   const token = typeof challengeToken === 'string' ? challengeToken.trim() : '';
   const code = typeof submittedCode === 'string' ? submittedCode.replace(/\s+/g, '') : '';
 
@@ -98,5 +101,5 @@ export async function verifyOtpChallenge(
     return { ok: false, error: 'Code OTP incorrect.' };
   }
 
-  return { ok: true };
+  return { ok: true, turnstileVerified: Boolean(payload.turnstileVerified) };
 }

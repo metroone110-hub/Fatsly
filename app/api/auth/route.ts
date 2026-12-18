@@ -16,6 +16,7 @@ import {
 } from '@/lib/server-store';
 import { verifyOtpChallenge } from '@/lib/otp';
 import { verifyTurnstileToken } from '@/lib/turnstile';
+import { deleteAccountData } from '@/lib/account-data-store';
 
 export async function GET() {
   const userId = await getAuthenticatedUserId();
@@ -122,13 +123,6 @@ export async function POST(req: NextRequest) {
   }
 
   if (action === 'register') {
-    const turnstileCheck = await verifyTurnstileToken(
-      typeof body.turnstileToken === 'string' ? body.turnstileToken : undefined,
-      req.headers.get('cf-connecting-ip') || req.headers.get('x-forwarded-for')
-    );
-    if (!turnstileCheck.ok) {
-      return NextResponse.json({ error: turnstileCheck.error }, { status: 403 });
-    }
     const email = String(body.email || '').trim().toLowerCase();
     const password = String(body.password || '');
     const fullName = String(body.fullName || '').trim();
@@ -153,6 +147,16 @@ export async function POST(req: NextRequest) {
     );
     if (!otpCheck.ok) {
       return NextResponse.json({ error: otpCheck.error }, { status: 400 });
+    }
+
+    if (!otpCheck.turnstileVerified) {
+      const turnstileCheck = await verifyTurnstileToken(
+        typeof body.turnstileToken === 'string' ? body.turnstileToken : undefined,
+        req.headers.get('cf-connecting-ip') || req.headers.get('x-forwarded-for')
+      );
+      if (!turnstileCheck.ok) {
+        return NextResponse.json({ error: turnstileCheck.error }, { status: 403 });
+      }
     }
 
     const newUser = {
@@ -340,8 +344,10 @@ export async function POST(req: NextRequest) {
   }
 
   if (action === 'delete_account') {
+    const deletedId = store.users[idx].id;
     store.users.splice(idx, 1);
     await writeStore(store);
+    await deleteAccountData(deletedId);
     const res = NextResponse.json({ deleted: true });
     clearSecureSessionCookie(res, USER_COOKIE_NAME);
     return res;

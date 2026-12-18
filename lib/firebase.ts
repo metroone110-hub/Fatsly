@@ -25,14 +25,16 @@ import {
   getDocs,
   getFirestore,
   limit,
+  onSnapshot,
   query,
   serverTimestamp,
   setDoc,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
-import { UserAddress, UserProfile } from './types';
+import { CartItem, Order, ProductCategory, UserAddress, UserProfile } from './types';
 
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 
@@ -441,3 +443,282 @@ export async function deleteFirebaseUserAccount(uid: string) {
     handleFirestoreError(err, OperationType.DELETE, userPath);
   }
 }
+
+function toSafeFirestoreId(raw: string): string {
+  return raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .replace(/_+/g, '_')
+    .slice(0, 120);
+}
+
+export function buildCartItemKey(productId: string, size: string, color: string): string {
+  return toSafeFirestoreId(`${productId}__${size}__${color}`).slice(0, 128);
+}
+
+export function subscribeFirebaseFavorites(
+  uid: string,
+  onUpdate: (productIds: string[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  if (!auth.currentUser?.emailVerified || auth.currentUser.uid !== uid) {
+    return () => {};
+  }
+  const favPath = `users/${uid}/favorites`;
+  const q = query(collection(db, favPath), where('ownerId', '==', uid), limit(100));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const ids = snap.docs
+        .map((d) => String(d.data().productId || d.id))
+        .filter(Boolean);
+      onUpdate(ids);
+    },
+    (error) => {
+      if (onError) {
+        onError(error instanceof Error ? error : new Error(String(error)));
+      }
+      try {
+        handleFirestoreError(error, OperationType.LIST, favPath);
+      } catch {
+        // Already logged with full authInfo
+      }
+    }
+  );
+}
+
+export async function setFirebaseFavorite(
+  uid: string,
+  productId: string,
+  liked: boolean
+): Promise<boolean> {
+  if (!auth.currentUser?.emailVerified || auth.currentUser.uid !== uid) {
+    return false;
+  }
+  const safeProdId = toSafeFirestoreId(productId);
+  if (!safeProdId) return false;
+  const favPath = `users/${uid}/favorites/${safeProdId}`;
+  const ref = doc(db, 'users', uid, 'favorites', safeProdId);
+  try {
+    if (liked) {
+      await setDoc(ref, {
+        ownerId: uid,
+        productId: safeProdId,
+        userEmail: (auth.currentUser.email || '').trim().toLowerCase().slice(0, 200),
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      await deleteDoc(ref);
+    }
+    return true;
+  } catch (err) {
+    handleFirestoreError(err, liked ? OperationType.CREATE : OperationType.DELETE, favPath);
+  }
+}
+
+export function subscribeFirebaseCart(
+  uid: string,
+  onUpdate: (items: CartItem[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  if (!auth.currentUser?.emailVerified || auth.currentUser.uid !== uid) {
+    return () => {};
+  }
+  const cartPath = `users/${uid}/cart`;
+  const q = query(collection(db, cartPath), where('ownerId', '==', uid), limit(50));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items: CartItem[] = snap.docs.map((d) => {
+        const data = d.data();
+        return {
+          productId: String(data.productId || ''),
+          slug: String(data.slug || ''),
+          nameFr: String(data.nameFr || ''),
+          nameEn: String(data.nameEn || data.nameFr || ''),
+          priceFcfa: Number(data.priceFcfa) || 0,
+          size: String(data.size || 'Unique'),
+          color: String(data.color || 'Noir'),
+          quantity: Math.max(1, Math.min(20, Number(data.quantity) || 1)),
+          image: typeof data.image === 'string' && data.image ? data.image : undefined,
+          category: (String(data.category || 't-shirts') as ProductCategory),
+          signNumber: typeof data.signNumber === 'string' && data.signNumber ? data.signNumber : undefined,
+          accentColor: typeof data.accentColor === 'string' && data.accentColor ? data.accentColor : undefined,
+        };
+      }).filter((item) => Boolean(item.productId && item.slug));
+      onUpdate(items);
+    },
+    (error) => {
+      if (onError) {
+        onError(error instanceof Error ? error : new Error(String(error)));
+      }
+      try {
+        handleFirestoreError(error, OperationType.LIST, cartPath);
+      } catch {
+        // Already logged with full authInfo
+      }
+    }
+  );
+}
+
+export async function upsertFirebaseCartItem(uid: string, item: CartItem): Promise<boolean> {
+  if (!auth.currentUser?.emailVerified || auth.currentUser.uid !== uid) {
+    return false;
+  }
+  const itemKey = buildCartItemKey(item.productId, item.size, item.color);
+  const safeProdId = toSafeFirestoreId(item.productId);
+  if (!itemKey || !safeProdId) return false;
+  const itemPath = `users/${uid}/cart/${itemKey}`;
+  const ref = doc(db, 'users', uid, 'cart', itemKey);
+  try {
+    const existing = await getDoc(ref);
+    const clampedQty = Math.max(1, Math.min(20, Math.round(item.quantity)));
+    const clampedPrice = Math.max(0, Math.min(5000000, Math.round(item.priceFcfa)));
+    if (existing.exists()) {
+      const updates: Record<string, unknown> = {
+        quantity: clampedQty,
+        priceFcfa: clampedPrice,
+        updatedAt: serverTimestamp(),
+      };
+      if (item.image) updates.image = item.image.slice(0, 500);
+      await updateDoc(ref, updates);
+    } else {
+      const payload: Record<string, unknown> = {
+        ownerId: uid,
+        itemKey,
+        productId: safeProdId,
+        slug: item.slug.slice(0, 120),
+        nameFr: item.nameFr.slice(0, 140),
+        nameEn: (item.nameEn || item.nameFr).slice(0, 140),
+        priceFcfa: clampedPrice,
+        size: item.size.slice(0, 24),
+        color: item.color.slice(0, 48),
+        quantity: clampedQty,
+        category: String(item.category).slice(0, 32),
+        updatedAt: serverTimestamp(),
+      };
+      if (item.image) payload.image = item.image.slice(0, 500);
+      if (item.signNumber) payload.signNumber = item.signNumber.slice(0, 12);
+      if (item.accentColor) payload.accentColor = item.accentColor.slice(0, 16);
+      await setDoc(ref, payload);
+    }
+    return true;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, itemPath);
+  }
+}
+
+export async function removeFirebaseCartItem(
+  uid: string,
+  productId: string,
+  size: string,
+  color: string
+): Promise<boolean> {
+  if (!auth.currentUser?.emailVerified || auth.currentUser.uid !== uid) {
+    return false;
+  }
+  const itemKey = buildCartItemKey(productId, size, color);
+  if (!itemKey) return false;
+  const itemPath = `users/${uid}/cart/${itemKey}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'cart', itemKey));
+    return true;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, itemPath);
+  }
+}
+
+export async function clearFirebaseCart(uid: string): Promise<boolean> {
+  if (!auth.currentUser?.emailVerified || auth.currentUser.uid !== uid) {
+    return false;
+  }
+  const cartPath = `users/${uid}/cart`;
+  try {
+    const q = query(collection(db, cartPath), where('ownerId', '==', uid), limit(50));
+    const snap = await getDocs(q);
+    if (snap.empty) return true;
+    const batch = writeBatch(db);
+    snap.docs.forEach((d) => batch.delete(d.ref));
+    await batch.commit();
+    return true;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, cartPath);
+  }
+}
+
+export async function recordFirebaseOrderSummary(order: Order): Promise<boolean> {
+  const fbUser = auth.currentUser;
+  if (!fbUser || !fbUser.emailVerified) return false;
+  const safeOrderId = toSafeFirestoreId(order.id);
+  if (!safeOrderId) return false;
+  const orderPath = `users/${fbUser.uid}/orders/${safeOrderId}`;
+  try {
+    await setDoc(doc(db, 'users', fbUser.uid, 'orders', safeOrderId), {
+      ownerId: fbUser.uid,
+      orderId: safeOrderId,
+      trackingCode: order.trackingCode.slice(0, 64),
+      customerEmail: (fbUser.email || order.customerEmail).trim().toLowerCase().slice(0, 200),
+      status: order.status,
+      totalFcfa: Math.max(0, Math.min(50000000, Math.round(order.totalFcfa))),
+      itemCount: Math.max(
+        1,
+        Math.min(200, order.items.reduce((sum, i) => sum + (Number(i.quantity) || 1), 0))
+      ),
+      city: (order.shippingAddress?.city || 'Abidjan').slice(0, 80),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return true;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, orderPath);
+  }
+}
+
+export interface FirebaseOrderSummary {
+  orderId: string;
+  trackingCode: string;
+  customerEmail: string;
+  status: string;
+  totalFcfa: number;
+  itemCount: number;
+  city: string;
+}
+
+export function subscribeFirebaseOrders(
+  uid: string,
+  onUpdate: (orders: FirebaseOrderSummary[]) => void
+): () => void {
+  if (!auth.currentUser?.emailVerified || auth.currentUser.uid !== uid) {
+    return () => {};
+  }
+  const ordersPath = `users/${uid}/orders`;
+  const q = query(collection(db, ordersPath), where('ownerId', '==', uid), limit(30));
+  return onSnapshot(
+    q,
+    (snap) => {
+      onUpdate(
+        snap.docs.map((d) => {
+          const data = d.data();
+          return {
+            orderId: String(data.orderId || d.id),
+            trackingCode: String(data.trackingCode || ''),
+            customerEmail: String(data.customerEmail || ''),
+            status: String(data.status || 'en_attente'),
+            totalFcfa: Number(data.totalFcfa) || 0,
+            itemCount: Number(data.itemCount) || 1,
+            city: String(data.city || 'Abidjan'),
+          };
+        })
+      );
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, ordersPath);
+      } catch {
+        // Logged via handleFirestoreError
+      }
+    }
+  );
+}
+

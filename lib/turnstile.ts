@@ -54,6 +54,14 @@ export async function verifyTurnstileToken(
 
     const data = (await res.json()) as { success?: boolean; 'error-codes'?: string[] };
     if (!data.success) {
+      const codes = Array.isArray(data['error-codes']) ? data['error-codes'] : [];
+      if (codes.includes('timeout-or-duplicate')) {
+        return {
+          ok: false,
+          error:
+            'La vérification anti-bot a expiré ou a déjà été utilisée. Veuillez la revalider.',
+        };
+      }
       return {
         ok: false,
         error: 'Contrôle anti-bot refusé. Veuillez réessayer.',

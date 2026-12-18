@@ -101,6 +101,163 @@
         }
       },
       "required": ["ownerId", "label", "fullName", "city", "street", "country", "isDefault", "createdAt"]
+    },
+    "UserFavorite": {
+      "title": "UserFavorite",
+      "description": "Private product like/favorite linked strictly to one customer account.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "productId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "productId", "userEmail", "createdAt"]
+    },
+    "UserCartItem": {
+      "title": "UserCartItem",
+      "description": "Private real-time cart line item synced across devices for one customer account.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "itemKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "productId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "slug": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "nameFr": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "nameEn": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "priceFcfa": {
+          "type": "number"
+        },
+        "size": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "color": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "image": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "signNumber": {
+          "type": "string",
+          "maxLength": 12
+        },
+        "accentColor": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "itemKey", "productId", "slug", "nameFr", "nameEn", "priceFcfa", "size", "color", "quantity", "category", "updatedAt"]
+    },
+    "UserOrderSummary": {
+      "title": "UserOrderSummary",
+      "description": "Private real-time order summary linked to a customer Firebase account.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "orderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "trackingCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "customerEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "status": {
+          "type": "string",
+          "enum": ["en_attente", "payee", "expediee", "livree", "annulee"]
+        },
+        "totalFcfa": {
+          "type": "number"
+        },
+        "itemCount": {
+          "type": "number"
+        },
+        "city": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "orderId", "trackingCode", "customerEmail", "status", "totalFcfa", "itemCount", "city", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -111,6 +268,18 @@
     "/users/{userId}/addresses/{addressId}": {
       "schema": { "$ref": "#/entities/UserAddress" },
       "description": "Subcollection of shipping addresses scoped to the owning user."
+    },
+    "/users/{userId}/favorites/{productId}": {
+      "schema": { "$ref": "#/entities/UserFavorite" },
+      "description": "Private subcollection of liked/favorited product IDs visible exclusively to the owning user or verified admin."
+    },
+    "/users/{userId}/cart/{itemKey}": {
+      "schema": { "$ref": "#/entities/UserCartItem" },
+      "description": "Private subcollection of cart line items synced in real time for the owning user."
+    },
+    "/users/{userId}/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/UserOrderSummary" },
+      "description": "Private subcollection of customer order summaries synced for real-time visibility on the owning account."
     }
   }
 }
