@@ -3,6 +3,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { INITIAL_PRODUCTS } from './catalog-data';
 import { d1Query, ensureD1Schema, isD1Configured } from './d1';
+import { isCloudSqlConfigured } from '../src/db/index.ts';
+import {
+  getCloudSqlSetting,
+  readCloudSqlStore,
+  setCloudSqlSetting,
+  writeCloudSqlStore,
+} from '../src/db/store.ts';
 import {
   Order,
   Product,
@@ -45,6 +52,22 @@ export async function getSessionSecret(): Promise<string> {
   }
   if (globalForSecret.__fatslySessionSecret) {
     return globalForSecret.__fatslySessionSecret;
+  }
+
+  if (isCloudSqlConfigured()) {
+    try {
+      const existing = await getCloudSqlSetting<string>('session_secret');
+      if (typeof existing === 'string' && existing.length >= 32) {
+        globalForSecret.__fatslySessionSecret = existing;
+        return existing;
+      }
+      const generated = crypto.randomBytes(32).toString('hex');
+      await setCloudSqlSetting('session_secret', generated);
+      globalForSecret.__fatslySessionSecret = generated;
+      return generated;
+    } catch {
+      // Fallback to D1 / local secret file
+    }
   }
 
   if (isD1Configured()) {
@@ -693,6 +716,16 @@ async function writeD1Store(state: DatabaseState): Promise<void> {
 }
 
 export async function readStore(): Promise<DatabaseState> {
+  if (isCloudSqlConfigured()) {
+    try {
+      return await readCloudSqlStore(createInitialDb);
+    } catch (err) {
+      console.warn(
+        'Cloud SQL unavailable, using fallback store:',
+        err instanceof Error ? err.message : 'Unknown error'
+      );
+    }
+  }
   if (isD1Configured()) {
     try {
       return await readD1Store();
@@ -708,6 +741,17 @@ export async function readStore(): Promise<DatabaseState> {
 
 export async function writeStore(state: DatabaseState): Promise<void> {
   writeLocalStore(state);
+  if (isCloudSqlConfigured()) {
+    try {
+      await writeCloudSqlStore(state);
+      return;
+    } catch (err) {
+      console.warn(
+        'Cloud SQL write failed, local store updated:',
+        err instanceof Error ? err.message : 'Unknown error'
+      );
+    }
+  }
   if (isD1Configured()) {
     try {
       await writeD1Store(state);

@@ -1,6 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { d1Query, isD1Configured } from './d1';
+import { isCloudSqlConfigured } from '../src/db/index.ts';
+import {
+  deleteCloudSqlAccountData,
+  getCloudSqlAccountData,
+  saveCloudSqlAccountData,
+} from '../src/db/store.ts';
 import type { CartItem, ProductCategory } from './types';
 
 export interface AccountDataRecord {
@@ -159,6 +165,34 @@ export async function getAccountData(userId: string): Promise<AccountDataRecord>
   };
   if (!userId) return empty;
 
+  if (isCloudSqlConfigured()) {
+    try {
+      const row = await getCloudSqlAccountData(userId);
+      if (row) {
+        let favs: unknown = [];
+        let cart: unknown = [];
+        try {
+          favs = JSON.parse(row.favoritesJson);
+        } catch {
+          favs = [];
+        }
+        try {
+          cart = JSON.parse(row.cartJson);
+        } catch {
+          cart = [];
+        }
+        return {
+          favorites: sanitizeFavorites(favs),
+          cart: sanitizeCartItems(cart),
+          updatedAt: row.updatedAt || new Date().toISOString(),
+        };
+      }
+      return empty;
+    } catch {
+      // Fallback to D1 / local store
+    }
+  }
+
   if (isD1Configured()) {
     try {
       await ensureAccountDataSchema();
@@ -215,6 +249,20 @@ export async function saveAccountData(
     updatedAt: new Date().toISOString(),
   };
 
+  if (isCloudSqlConfigured()) {
+    try {
+      await saveCloudSqlAccountData(
+        userId,
+        JSON.stringify(record.favorites),
+        JSON.stringify(record.cart),
+        record.updatedAt
+      );
+      return record;
+    } catch {
+      // Fallback to D1 / local store
+    }
+  }
+
   if (isD1Configured()) {
     try {
       await ensureAccountDataSchema();
@@ -258,6 +306,14 @@ export async function toggleAccountFavorite(
 
 export async function deleteAccountData(userId: string): Promise<void> {
   if (!userId) return;
+
+  if (isCloudSqlConfigured()) {
+    try {
+      await deleteCloudSqlAccountData(userId);
+    } catch {
+      // Fallback cleanup below
+    }
+  }
 
   if (isD1Configured()) {
     try {
