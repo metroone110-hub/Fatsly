@@ -65,30 +65,38 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let closed = false;
     let reconnectTimer: number | null = null;
+    let httpPollTimer: number | null = null;
     let attempt = 0;
+    let openedOnce = false;
+    let serverSupportsWs: boolean | null = null;
 
-    fetch('/api/realtime', { cache: 'no-store' })
-      .then((res) => (res.ok ? res.json() : null))
-      .then(
-        (
-          data: {
-            demand?: LiveDemandSnapshot;
-            notifications?: LiveDemandNotification[];
-          } | null
-        ) => {
-          if (closed || !data) return;
-          if (data.demand) setDemand(data.demand);
-          if (Array.isArray(data.notifications)) {
-            for (const n of data.notifications) {
-              seenIdsRef.current.add(n.id);
+    const startHttpFallbackPolling = () => {
+      if (httpPollTimer || closed) return;
+      httpPollTimer = window.setInterval(() => {
+        if (closed) return;
+        fetch('/api/realtime', { cache: 'no-store' })
+          .then((res) => (res.ok ? res.json() : null))
+          .then(
+            (
+              data: {
+                demand?: LiveDemandSnapshot;
+                notifications?: LiveDemandNotification[];
+              } | null
+            ) => {
+              if (closed || !data) return;
+              if (data.demand) setDemand(data.demand);
+              if (Array.isArray(data.notifications)) {
+                for (const n of data.notifications) {
+                  appendNotificationIdempotent(n);
+                }
+              }
             }
-            setNotifications(data.notifications);
-          }
-        }
-      )
-      .catch(() => {
-        // Ignore network hiccup
-      });
+          )
+          .catch(() => {
+            // Ignore transient polling failure
+          });
+      }, 15000);
+    };
 
     const connect = () => {
       if (closed || typeof window === 'undefined') return;
@@ -100,8 +108,13 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
         wsRef.current = ws;
 
         ws.onopen = () => {
+          openedOnce = true;
           attempt = 0;
           setWsConnected(true);
+          if (httpPollTimer) {
+            window.clearInterval(httpPollTimer);
+            httpPollTimer = null;
+          }
         };
 
         ws.onmessage = (event) => {
@@ -142,6 +155,17 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
           setWsConnected(false);
           wsRef.current = null;
           if (closed) return;
+
+          if (!openedOnce && serverSupportsWs === false) {
+            startHttpFallbackPolling();
+            return;
+          }
+
+          if (!openedOnce && attempt >= 1) {
+            startHttpFallbackPolling();
+            return;
+          }
+
           const delay = Math.min(15000, 1200 * Math.pow(1.6, attempt));
           attempt += 1;
           reconnectTimer = window.setTimeout(connect, delay);
@@ -152,14 +176,45 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
         };
       } catch {
         setWsConnected(false);
+        startHttpFallbackPolling();
       }
     };
 
-    connect();
+    fetch('/api/realtime', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then(
+        (
+          data: {
+            demand?: LiveDemandSnapshot;
+            notifications?: LiveDemandNotification[];
+          } | null
+        ) => {
+          if (closed) return;
+          if (data?.demand) {
+            setDemand(data.demand);
+            serverSupportsWs = Boolean(data.demand.wsActive);
+          }
+          if (Array.isArray(data?.notifications)) {
+            for (const n of data.notifications) {
+              seenIdsRef.current.add(n.id);
+            }
+            setNotifications(data.notifications);
+          }
+          if (serverSupportsWs === false) {
+            startHttpFallbackPolling();
+          } else {
+            connect();
+          }
+        }
+      )
+      .catch(() => {
+        if (!closed) connect();
+      });
 
     return () => {
       closed = true;
       if (reconnectTimer) window.clearTimeout(reconnectTimer);
+      if (httpPollTimer) window.clearInterval(httpPollTimer);
       wsRef.current?.close();
       wsRef.current = null;
     };
