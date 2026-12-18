@@ -2,8 +2,14 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
+import { toast } from 'sonner';
 import { INITIAL_PRODUCTS } from './catalog-data';
-import { auth, syncFirebaseUserProfile } from './firebase';
+import {
+  auth,
+  consumeGoogleRedirectResult,
+  formatFirebaseAuthError,
+  syncFirebaseUserProfile,
+} from './firebase';
 import { ExchangeRatesSnapshot, setLiveExchangeRates } from './i18n';
 import { CartItem, Currency, Locale, Product, UserProfile } from './types';
 
@@ -112,7 +118,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const data = await res.json();
       if (data.user) {
         setUserState(data.user);
-        setAuthProvider('local');
+        setAuthProvider(String(data.user.id || '').startsWith('fb-') ? 'firebase' : 'local');
+      } else {
+        setUserState(null);
+        setAuthProvider(null);
       }
     } catch {
       // Ignore network errors
@@ -120,25 +129,69 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
+    void consumeGoogleRedirectResult().catch((err) => {
+      const formatted = formatFirebaseAuthError(err);
+      if (!formatted.cancelled) {
+        toast.error(formatted.message);
+      }
+    });
+
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
       if (fbUser) {
+        let fbProfile: UserProfile = {
+          id: fbUser.uid,
+          email: fbUser.email || '',
+          fullName: fbUser.displayName || 'Client FATSLY',
+          role: 'customer',
+          emailVerified: fbUser.emailVerified,
+          notifyDrops: true,
+          notifyOrders: true,
+          addresses: [],
+          createdAt: fbUser.metadata.creationTime || new Date().toISOString(),
+        };
+
         try {
-          const profile = await syncFirebaseUserProfile(fbUser);
-          setUserState(profile);
-          setAuthProvider('firebase');
+          fbProfile = await syncFirebaseUserProfile(fbUser);
         } catch {
-          setUserState({
-            id: fbUser.uid,
-            email: fbUser.email || '',
-            fullName: fbUser.displayName || 'Client FATSLY',
-            role: 'customer',
-            notifyDrops: true,
-            notifyOrders: true,
-            addresses: [],
-            createdAt: new Date().toISOString(),
-          });
-          setAuthProvider('firebase');
+          // Keep resilient fallback profile if Firestore is unreachable
         }
+
+        try {
+          const idToken = await fbUser.getIdToken();
+          const res = await fetch('/api/auth', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'firebase_session',
+              idToken,
+              fullName: fbProfile.fullName,
+              phone: fbProfile.phone,
+              zodiacSign: fbProfile.zodiacSign,
+            }),
+          });
+          if (res.ok) {
+            const data = (await res.json()) as { user?: UserProfile };
+            if (data.user) {
+              fbProfile = {
+                ...data.user,
+                fullName:
+                  data.user.fullName && data.user.fullName !== 'Client FATSLY'
+                    ? data.user.fullName
+                    : fbProfile.fullName,
+                phone: data.user.phone || fbProfile.phone,
+                zodiacSign: data.user.zodiacSign || fbProfile.zodiacSign,
+                emailVerified: Boolean(data.user.emailVerified || fbProfile.emailVerified),
+                addresses:
+                  fbProfile.addresses.length > 0 ? fbProfile.addresses : data.user.addresses || [],
+              };
+            }
+          }
+        } catch {
+          // Non-fatal if session bridge fails offline
+        }
+
+        setUserState(fbProfile);
+        setAuthProvider('firebase');
       } else {
         await refreshUser();
       }

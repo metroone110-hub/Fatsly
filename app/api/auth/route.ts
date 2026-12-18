@@ -5,6 +5,7 @@ import {
   setSecureSessionCookie,
   USER_COOKIE_NAME,
 } from '@/lib/api-auth';
+import { verifyFirebaseIdToken } from '@/lib/firebase-token';
 import {
   hashPassword,
   readStore,
@@ -15,35 +16,8 @@ import {
 } from '@/lib/server-store';
 import { verifyOtpChallenge } from '@/lib/otp';
 import { verifyTurnstileToken } from '@/lib/turnstile';
-import { createServerSupabase, isSupabaseServerConfigured } from '@/lib/supabase/server';
 
 export async function GET() {
-  if (isSupabaseServerConfigured()) {
-    const supabase = await createServerSupabase();
-    if (supabase) {
-      const { data } = await supabase.auth.getUser();
-      if (data?.user) {
-        const store = await readStore();
-        const existing = store.users.find((u) => u.email === data.user.email);
-        if (existing) {
-          return NextResponse.json({ user: sanitizeUser(existing) });
-        }
-        return NextResponse.json({
-          user: {
-            id: data.user.id,
-            email: data.user.email || '',
-            fullName: data.user.user_metadata?.full_name || 'Client FATSLY',
-            role: 'customer',
-            notifyDrops: true,
-            notifyOrders: true,
-            addresses: [],
-            createdAt: data.user.created_at,
-          },
-        });
-      }
-    }
-  }
-
   const userId = await getAuthenticatedUserId();
   if (!userId) {
     return NextResponse.json({ user: null });
@@ -59,23 +33,97 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
-  const body = await req.json();
+  let body: Record<string, unknown>;
+  try {
+    body = (await req.json()) as Record<string, unknown>;
+  } catch {
+    return NextResponse.json({ error: 'Requête JSON invalide.' }, { status: 400 });
+  }
+
   const action = String(body.action || '');
   const store = await readStore();
 
   if (action === 'logout') {
-    if (isSupabaseServerConfigured()) {
-      const supabase = await createServerSupabase();
-      await supabase?.auth.signOut();
-    }
     const res = NextResponse.json({ ok: true });
     clearSecureSessionCookie(res, USER_COOKIE_NAME);
     return res;
   }
 
+  if (action === 'firebase_session') {
+    const idToken = typeof body.idToken === 'string' ? body.idToken : '';
+    const claims = await verifyFirebaseIdToken(idToken);
+    if (!claims) {
+      return NextResponse.json(
+        { error: 'Jeton Firebase invalide ou expiré. Reconnectez-vous.' },
+        { status: 401 }
+      );
+    }
+
+    const email = claims.email || `${claims.uid}@firebase.fatsly.local`;
+    const fbUserId = `fb-${claims.uid}`;
+    const incomingName =
+      typeof body.fullName === 'string' && body.fullName.trim()
+        ? body.fullName.trim().slice(0, 120)
+        : claims.name || 'Client FATSLY';
+    const incomingPhone =
+      typeof body.phone === 'string' ? body.phone.trim().slice(0, 40) : '';
+    const incomingSign =
+      typeof body.zodiacSign === 'string' && body.zodiacSign.trim()
+        ? body.zodiacSign.trim().slice(0, 40)
+        : undefined;
+    const rememberMe = body.rememberMe !== false;
+
+    const existingIdx = store.users.findIndex(
+      (u) => u.id === fbUserId || (claims.email && u.email.toLowerCase() === claims.email)
+    );
+
+    let target;
+    if (existingIdx >= 0) {
+      const existing = store.users[existingIdx];
+      existing.emailVerified = Boolean(existing.emailVerified || claims.emailVerified);
+      if (incomingName && existing.fullName === 'Client FATSLY') {
+        existing.fullName = incomingName;
+      }
+      if (incomingPhone && !existing.phone) {
+        existing.phone = incomingPhone;
+      }
+      if (incomingSign && !existing.zodiacSign) {
+        existing.zodiacSign = incomingSign;
+      }
+      target = existing;
+    } else {
+      target = {
+        id: fbUserId,
+        email,
+        fullName: incomingName,
+        phone: incomingPhone,
+        zodiacSign: incomingSign,
+        role: 'customer' as const,
+        emailVerified: claims.emailVerified,
+        notifyDrops: true,
+        notifyOrders: true,
+        addresses: [],
+        createdAt: new Date().toISOString(),
+        passwordHash: '',
+      };
+      store.users.push(target);
+    }
+
+    await writeStore(store);
+
+    const res = NextResponse.json({ user: sanitizeUser(target) });
+    setSecureSessionCookie(
+      res,
+      USER_COOKIE_NAME,
+      await signToken({ userId: target.id, role: target.role }),
+      rememberMe ? 60 * 60 * 24 * 30 : 60 * 60 * 24 * 7
+    );
+    return res;
+  }
+
   if (action === 'register') {
     const turnstileCheck = await verifyTurnstileToken(
-      body.turnstileToken,
+      typeof body.turnstileToken === 'string' ? body.turnstileToken : undefined,
       req.headers.get('cf-connecting-ip') || req.headers.get('x-forwarded-for')
     );
     if (!turnstileCheck.ok) {
@@ -93,11 +141,16 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (store.users.some((u) => u.email === email)) {
+    if (store.users.some((u) => u.email.toLowerCase() === email)) {
       return NextResponse.json({ error: 'Un compte existe déjà avec cet email.' }, { status: 409 });
     }
 
-    const otpCheck = verifyOtpChallenge(body.otpChallengeToken, email, 'register', body.otpCode);
+    const otpCheck = await verifyOtpChallenge(
+      typeof body.otpChallengeToken === 'string' ? body.otpChallengeToken : undefined,
+      email,
+      'register',
+      typeof body.otpCode === 'string' ? body.otpCode : undefined
+    );
     if (!otpCheck.ok) {
       return NextResponse.json({ error: otpCheck.error }, { status: 400 });
     }
@@ -105,9 +158,9 @@ export async function POST(req: NextRequest) {
     const newUser = {
       id: `usr-${Date.now()}`,
       email,
-      fullName,
-      phone: body.phone ? String(body.phone).trim() : '',
-      zodiacSign: body.zodiacSign ? String(body.zodiacSign) : undefined,
+      fullName: fullName.slice(0, 120),
+      phone: body.phone ? String(body.phone).trim().slice(0, 40) : '',
+      zodiacSign: body.zodiacSign ? String(body.zodiacSign).slice(0, 40) : undefined,
       role: 'customer' as const,
       emailVerified: true,
       notifyDrops: true,
@@ -124,7 +177,7 @@ export async function POST(req: NextRequest) {
     setSecureSessionCookie(
       res,
       USER_COOKIE_NAME,
-      signToken({ userId: newUser.id, role: 'customer' })
+      await signToken({ userId: newUser.id, role: 'customer' })
     );
     return res;
   }
@@ -139,20 +192,20 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const otpCheck = verifyOtpChallenge(
-      body.otpChallengeToken,
+    const otpCheck = await verifyOtpChallenge(
+      typeof body.otpChallengeToken === 'string' ? body.otpChallengeToken : undefined,
       email,
       'reset_password',
-      body.otpCode
+      typeof body.otpCode === 'string' ? body.otpCode : undefined
     );
     if (!otpCheck.ok) {
       return NextResponse.json({ error: otpCheck.error }, { status: 400 });
     }
 
-    const userIdx = store.users.findIndex((u) => u.email === email);
+    const userIdx = store.users.findIndex((u) => u.email.toLowerCase() === email);
     if (userIdx === -1) {
       return NextResponse.json(
-        { error: 'Aucun compte local trouvé pour cet email.' },
+        { error: 'Aucun compte trouvé pour cet email.' },
         { status: 404 }
       );
     }
@@ -165,14 +218,14 @@ export async function POST(req: NextRequest) {
     setSecureSessionCookie(
       res,
       USER_COOKIE_NAME,
-      signToken({ userId: store.users[userIdx].id, role: store.users[userIdx].role })
+      await signToken({ userId: store.users[userIdx].id, role: store.users[userIdx].role })
     );
     return res;
   }
 
   if (action === 'login') {
     const turnstileCheck = await verifyTurnstileToken(
-      body.turnstileToken,
+      typeof body.turnstileToken === 'string' ? body.turnstileToken : undefined,
       req.headers.get('cf-connecting-ip') || req.headers.get('x-forwarded-for')
     );
     if (!turnstileCheck.ok) {
@@ -182,8 +235,8 @@ export async function POST(req: NextRequest) {
     const password = String(body.password || '');
     const rememberMe = Boolean(body.rememberMe);
 
-    const user = store.users.find((u) => u.email === email);
-    if (!user || !verifyPassword(password, user.passwordHash)) {
+    const user = store.users.find((u) => u.email.toLowerCase() === email);
+    if (!user || !user.passwordHash || !verifyPassword(password, user.passwordHash)) {
       return NextResponse.json({ error: 'Email ou mot de passe incorrect.' }, { status: 401 });
     }
 
@@ -191,34 +244,10 @@ export async function POST(req: NextRequest) {
     setSecureSessionCookie(
       res,
       USER_COOKIE_NAME,
-      signToken({ userId: user.id, role: user.role }),
+      await signToken({ userId: user.id, role: user.role }),
       rememberMe ? 60 * 60 * 24 * 30 : 60 * 60 * 24 * 7
     );
     return res;
-  }
-
-  if (action === 'google_oauth') {
-    if (isSupabaseServerConfigured()) {
-      const supabase = await createServerSupabase();
-      if (supabase) {
-        const origin = req.headers.get('origin') || process.env.NEXT_PUBLIC_APP_URL || '';
-        const { data, error } = await supabase.auth.signInWithOAuth({
-          provider: 'google',
-          options: { redirectTo: `${origin}/compte` },
-        });
-        if (!error && data?.url) {
-          return NextResponse.json({ url: data.url });
-        }
-      }
-    }
-    return NextResponse.json(
-      {
-        error:
-          'Google OAuth nécessite la configuration des variables Supabase (NEXT_PUBLIC_SUPABASE_URL & NEXT_PUBLIC_SUPABASE_ANON_KEY) et le fournisseur Google dans votre tableau Supabase.',
-        requiresSetup: true,
-      },
-      { status: 400 }
-    );
   }
 
   // Protected profile actions below
@@ -234,9 +263,9 @@ export async function POST(req: NextRequest) {
 
   if (action === 'update_profile') {
     const target = store.users[idx];
-    target.fullName = body.fullName ? String(body.fullName).trim() : target.fullName;
-    target.phone = typeof body.phone === 'string' ? body.phone.trim() : target.phone;
-    target.zodiacSign = typeof body.zodiacSign === 'string' ? body.zodiacSign : target.zodiacSign;
+    target.fullName = body.fullName ? String(body.fullName).trim().slice(0, 120) : target.fullName;
+    target.phone = typeof body.phone === 'string' ? body.phone.trim().slice(0, 40) : target.phone;
+    target.zodiacSign = typeof body.zodiacSign === 'string' ? body.zodiacSign.slice(0, 40) : target.zodiacSign;
     if (typeof body.notifyDrops === 'boolean') target.notifyDrops = body.notifyDrops;
     if (typeof body.notifyOrders === 'boolean') target.notifyOrders = body.notifyOrders;
     await writeStore(store);
@@ -244,19 +273,19 @@ export async function POST(req: NextRequest) {
   }
 
   if (action === 'add_address') {
-    const addr = body.address;
+    const addr = body.address as Record<string, unknown> | undefined;
     if (!addr || !addr.city || !addr.street) {
       return NextResponse.json({ error: 'Adresse incomplète' }, { status: 400 });
     }
     store.users[idx].addresses.push({
       id: `addr-${Date.now()}`,
-      label: String(addr.label || 'Domicile'),
-      fullName: String(addr.fullName || store.users[idx].fullName),
-      phone: String(addr.phone || store.users[idx].phone || ''),
-      city: String(addr.city),
-      commune: String(addr.commune || ''),
-      street: String(addr.street),
-      country: String(addr.country || 'Côte d’Ivoire'),
+      label: String(addr.label || 'Domicile').slice(0, 60),
+      fullName: String(addr.fullName || store.users[idx].fullName).slice(0, 120),
+      phone: String(addr.phone || store.users[idx].phone || '').slice(0, 40),
+      city: String(addr.city).slice(0, 80),
+      commune: String(addr.commune || '').slice(0, 80),
+      street: String(addr.street).slice(0, 200),
+      country: String(addr.country || 'Côte d’Ivoire').slice(0, 80),
       isDefault: store.users[idx].addresses.length === 0,
     });
     await writeStore(store);
@@ -272,11 +301,11 @@ export async function POST(req: NextRequest) {
 
   if (action === 'verify_email') {
     const target = store.users[idx];
-    const otpCheck = verifyOtpChallenge(
-      body.otpChallengeToken,
+    const otpCheck = await verifyOtpChallenge(
+      typeof body.otpChallengeToken === 'string' ? body.otpChallengeToken : undefined,
       target.email,
       'verify_email',
-      body.otpCode
+      typeof body.otpCode === 'string' ? body.otpCode : undefined
     );
     if (!otpCheck.ok) {
       return NextResponse.json({ error: otpCheck.error }, { status: 400 });
@@ -295,11 +324,11 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
-    const otpCheck = verifyOtpChallenge(
-      body.otpChallengeToken,
+    const otpCheck = await verifyOtpChallenge(
+      typeof body.otpChallengeToken === 'string' ? body.otpChallengeToken : undefined,
       target.email,
       'reset_password',
-      body.otpCode
+      typeof body.otpCode === 'string' ? body.otpCode : undefined
     );
     if (!otpCheck.ok) {
       return NextResponse.json({ error: otpCheck.error }, { status: 400 });

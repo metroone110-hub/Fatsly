@@ -4,18 +4,49 @@ import React, { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { StudioShowroomMap } from '@/components/StudioShowroomMap';
+import { TurnstileWidget } from '@/components/TurnstileWidget';
+import { useStore } from '@/lib/store-context';
 import { toast } from 'sonner';
 
 export default function ContactPage() {
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
+  const { user } = useStore();
+  const [nameState, setName] = useState<string | null>(null);
+  const [emailState, setEmail] = useState<string | null>(null);
   const [message, setMessage] = useState('');
+  const [turnstileToken, setTurnstileToken] = useState('');
+  const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const name = nameState ?? (user?.fullName || '');
+  const email = emailState ?? (user?.email || '');
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSent(true);
-    toast.success('Message envoyé au studio FATSLY.');
+    setSending(true);
+    try {
+      const res = await fetch('/api/contact', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name,
+          email,
+          message,
+          turnstileToken: turnstileToken || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data.error || 'Impossible d’envoyer le message.');
+        return;
+      }
+      setSent(true);
+      setMessage('');
+      toast.success('Message envoyé au studio FATSLY.');
+    } catch {
+      toast.error('Erreur réseau lors de l’envoi.');
+    } finally {
+      setSending(false);
+    }
   };
 
   return (
@@ -35,7 +66,7 @@ export default function ContactPage() {
             <p className="text-xs font-bold uppercase tracking-widest text-neutral-400">
               Service Client
             </p>
-            <p className="font-semibold text-[#0A0A0A] mt-1">contact@fatsly.ci</p>
+            <p className="font-semibold text-[#0A0A0A] mt-1">commandes@fatsly.ci</p>
           </div>
           <div>
             <p className="text-xs font-bold uppercase tracking-widest text-neutral-400">
@@ -53,16 +84,22 @@ export default function ContactPage() {
 
         <div className="md:col-span-7">
           {sent ? (
-            <div className="border border-neutral-200 p-8 bg-[#F7F7F7] space-y-2">
-              <p className="font-bold text-base">Message transmis.</p>
-              <p className="text-sm text-neutral-600">
-                Notre équipe vous répond sous 24 heures ouvrées.
-              </p>
+            <div className="border border-neutral-200 p-8 bg-[#F7F7F7] space-y-4">
+              <div className="space-y-1">
+                <p className="font-bold text-base">Message transmis au studio.</p>
+                <p className="text-sm text-neutral-600">
+                  Notre équipe vous répond sous 24 heures ouvrées.
+                </p>
+              </div>
+              <Button type="button" variant="outline" size="sm" onClick={() => setSent(false)}>
+                Envoyer un autre message
+              </Button>
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4">
               <Input
                 required
+                minLength={2}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Votre nom"
@@ -76,14 +113,16 @@ export default function ContactPage() {
               />
               <textarea
                 required
+                minLength={8}
                 rows={5}
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
                 placeholder="Votre message (commande, taille, presse, partenariat)..."
                 className="w-full rounded-xs border border-neutral-300 bg-white px-3.5 py-2.5 text-sm text-[#0A0A0A] placeholder:text-neutral-400 focus-visible:outline-none focus-visible:border-[#0A0A0A]"
               />
-              <Button type="submit" size="lg">
-                Envoyer le message
+              <TurnstileWidget onToken={setTurnstileToken} compact />
+              <Button type="submit" disabled={sending} size="lg">
+                {sending ? 'Envoi en cours...' : 'Envoyer le message'}
               </Button>
             </form>
           )}

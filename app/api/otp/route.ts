@@ -44,7 +44,7 @@ export async function POST(req: NextRequest) {
   }
 
   const code = generateSixDigitOtp();
-  const challengeToken = createOtpChallenge(email, purposeRaw, code);
+  const challengeToken = await createOtpChallenge(email, purposeRaw, code);
 
   // For password reset, only dispatch email if account exists to avoid unsolicited email spam
   if (purposeRaw === 'reset_password' && !existingUser) {

@@ -27,13 +27,13 @@ export default function CheckoutPage() {
     setUser,
   } = useStore();
 
-  const [fullName, setFullName] = useState(user?.fullName || '');
-  const [email, setEmail] = useState(user?.email || '');
-  const [phone, setPhone] = useState(user?.phone || '');
-  const [country, setCountry] = useState('Côte d’Ivoire');
-  const [city, setCity] = useState('Abidjan');
-  const [commune, setCommune] = useState('Cocody');
-  const [street, setStreet] = useState('');
+  const [fullNameState, setFullName] = useState<string | null>(null);
+  const [emailState, setEmail] = useState<string | null>(null);
+  const [phoneState, setPhone] = useState<string | null>(null);
+  const [countryState, setCountry] = useState<string | null>(null);
+  const [cityState, setCity] = useState<string | null>(null);
+  const [communeState, setCommune] = useState<string | null>(null);
+  const [streetState, setStreet] = useState<string | null>(null);
   const [notes, setNotes] = useState('');
   const [showMapPicker, setShowMapPicker] = useState(true);
   const [coordinates, setCoordinates] = useState<ShippingCoordinates | undefined>(undefined);
@@ -44,6 +44,15 @@ export default function CheckoutPage() {
   const [createAccount, setCreateAccount] = useState(false);
   const [accountPassword, setAccountPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  const defaultAddr = user?.addresses?.find((a) => a.isDefault) || user?.addresses?.[0];
+  const fullName = fullNameState ?? (user?.fullName || '');
+  const email = emailState ?? (user?.email || '');
+  const phone = phoneState ?? (user?.phone || '');
+  const country = countryState ?? (defaultAddr?.country || 'Côte d’Ivoire');
+  const city = cityState ?? (defaultAddr?.city || 'Abidjan');
+  const commune = communeState ?? (defaultAddr?.commune || 'Cocody');
+  const street = streetState ?? (defaultAddr?.street || '');
 
   const subtotal = cart.reduce((s, i) => s + i.priceFcfa * i.quantity, 0);
   const discount = Math.round((subtotal * promoDiscountPercent) / 100);
@@ -105,7 +114,7 @@ export default function CheckoutPage() {
       }
 
       if (data.createdUser) {
-        setUser(data.createdUser);
+        setUser(data.createdUser, 'local');
       }
 
       clearCart();

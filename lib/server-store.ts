@@ -37,14 +37,62 @@ const globalForSecret = globalThis as unknown as {
   __fatslySessionSecret?: string;
 };
 
-export function getSessionSecret(): string {
+const SECRET_FILE_PATH = path.join('/tmp', 'fatsly-session-secret.key');
+
+export async function getSessionSecret(): Promise<string> {
   if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16) {
     return process.env.SESSION_SECRET;
   }
-  if (!globalForSecret.__fatslySessionSecret) {
-    globalForSecret.__fatslySessionSecret = crypto.randomBytes(32).toString('hex');
+  if (globalForSecret.__fatslySessionSecret) {
+    return globalForSecret.__fatslySessionSecret;
   }
-  return globalForSecret.__fatslySessionSecret;
+
+  if (isD1Configured()) {
+    try {
+      await ensureD1Schema();
+      const rows = await d1Query<{ value_json: string }>(
+        'SELECT value_json FROM site_settings WHERE key = ?',
+        ['session_secret']
+      );
+      if (rows[0]?.value_json) {
+        const parsed = JSON.parse(rows[0].value_json);
+        if (typeof parsed === 'string' && parsed.length >= 32) {
+          globalForSecret.__fatslySessionSecret = parsed;
+          return parsed;
+        }
+      }
+      const generated = crypto.randomBytes(32).toString('hex');
+      await d1Query(
+        'INSERT OR REPLACE INTO site_settings (key, value_json) VALUES (?, ?)',
+        ['session_secret', JSON.stringify(generated)]
+      );
+      globalForSecret.__fatslySessionSecret = generated;
+      return generated;
+    } catch {
+      // Fallback to local secret file / memory
+    }
+  }
+
+  try {
+    if (fs.existsSync(SECRET_FILE_PATH)) {
+      const saved = fs.readFileSync(SECRET_FILE_PATH, 'utf8').trim();
+      if (saved.length >= 32) {
+        globalForSecret.__fatslySessionSecret = saved;
+        return saved;
+      }
+    }
+  } catch {
+    // Ignore read errors
+  }
+
+  const generated = crypto.randomBytes(32).toString('hex');
+  try {
+    fs.writeFileSync(SECRET_FILE_PATH, generated, 'utf8');
+  } catch {
+    // Ignore write errors in read-only edge envs
+  }
+  globalForSecret.__fatslySessionSecret = generated;
+  return generated;
 }
 
 export function hashPassword(password: string): string {
@@ -62,22 +110,24 @@ export function verifyPassword(password: string, storedHash: string): boolean {
   return crypto.timingSafeEqual(keyBuf, derivedBuf);
 }
 
-export function signToken(payload: Record<string, unknown>): string {
+export async function signToken(payload: Record<string, unknown>): Promise<string> {
+  const secret = await getSessionSecret();
   const data = Buffer.from(
     JSON.stringify({ ...payload, exp: Date.now() + 1000 * 60 * 60 * 24 * 7 })
   ).toString('base64url');
   const sig = crypto
-    .createHmac('sha256', getSessionSecret())
+    .createHmac('sha256', secret)
     .update(data)
     .digest('base64url');
   return `${data}.${sig}`;
 }
 
-export function verifyToken(token: string): Record<string, unknown> | null {
+export async function verifyToken(token: string): Promise<Record<string, unknown> | null> {
   if (!token || !token.includes('.')) return null;
+  const secret = await getSessionSecret();
   const [data, sig] = token.split('.');
   const expectedSig = crypto
-    .createHmac('sha256', getSessionSecret())
+    .createHmac('sha256', secret)
     .update(data)
     .digest('base64url');
   const sigBuf = Buffer.from(sig);

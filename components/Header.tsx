@@ -307,7 +307,9 @@ export function Header() {
             </button>
 
             {/* Auth / Profile Control (Desktop & Tablet) */}
-            {authReady && user ? (
+            {!authReady ? (
+              <div className="hidden sm:block h-8 w-24 rounded-xs bg-neutral-100 animate-pulse" />
+            ) : user ? (
               <div className="relative hidden sm:block">
                 <button
                   type="button"
@@ -349,7 +351,11 @@ export function Header() {
                         {user.emailVerified && (
                           <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#10B981] mt-1">
                             <ShieldCheck className="h-3 w-3" />
-                            <span>E-mail vérifié OTP</span>
+                            <span>
+                              {authProvider === 'firebase'
+                                ? 'Compte vérifié Firebase'
+                                : 'E-mail vérifié OTP'}
+                            </span>
                           </span>
                         )}
                       </div>
@@ -820,7 +826,7 @@ export function Header() {
           <span>{t.nav.cart}</span>
         </button>
         <Link
-          href={user ? '/compte' : '/connexion'}
+          href={authReady && user ? '/compte' : '/connexion'}
           className={cn(
             'flex flex-col items-center justify-center gap-0.5 min-w-[44px] py-1 text-[10px] font-semibold',
             pathname === '/compte' || pathname === '/connexion'
@@ -828,14 +834,14 @@ export function Header() {
               : 'text-neutral-500'
           )}
         >
-          {user ? (
+          {authReady && user ? (
             <span className="h-4 w-4 rounded-full bg-[#0A0A0A] text-white text-[8px] font-extrabold flex items-center justify-center">
               {getInitials(user.fullName)}
             </span>
           ) : (
             <User className="h-4 w-4" />
           )}
-          <span>{user ? 'Profil' : 'Connexion'}</span>
+          <span>{authReady && user ? 'Profil' : 'Connexion'}</span>
         </Link>
       </nav>
     </>

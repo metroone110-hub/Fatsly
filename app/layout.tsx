@@ -65,7 +65,7 @@ export default function RootLayout({
                   <CartDrawer />
                   <SearchOverlay />
                   <CookieBanner />
-                  <Toaster position="bottom-right" richColors />
+                  <Toaster position="bottom-right" richColors mobileOffset={{ bottom: 68 }} />
                 </SmoothScrollProvider>
               </GoogleMapsProvider>
             </RealtimeProvider>

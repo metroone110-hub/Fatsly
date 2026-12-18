@@ -401,3 +401,36 @@ export async function sendOtpEmail(params: {
     htmlContent: html,
   });
 }
+
+export async function sendContactEmail(params: {
+  name: string;
+  email: string;
+  message: string;
+}): Promise<BrevoSendResult> {
+  const supportEmail =
+    process.env.CONTACT_EMAIL?.trim() ||
+    process.env.BREVO_SENDER_EMAIL?.trim() ||
+    'commandes@fatsly.ci';
+
+  const html = wrapEmailLayout(
+    `Nouveau message contact FATSLY — ${params.name}`,
+    `
+    <p style="font-size:11px;font-weight:700;letter-spacing:0.16em;text-transform:uppercase;color:#e10600;margin:0 0 8px 0;">Formulaire Contact Site</p>
+    <h1 style="font-size:20px;font-weight:900;text-transform:uppercase;margin:0 0 16px 0;">Message de ${escapeHtml(params.name)}</h1>
+    <p style="font-size:13px;color:#52525b;margin:0 0 16px 0;">
+      <strong>E-mail :</strong> <a href="mailto:${escapeHtml(params.email)}" style="color:#0a0a0a;">${escapeHtml(params.email)}</a>
+    </p>
+    <div style="background:#f7f7f7;border:1px solid #e4e4e7;padding:16px;font-size:14px;line-height:1.6;white-space:pre-line;">
+      ${escapeHtml(params.message)}
+    </div>
+  `
+  );
+
+  return sendBrevoEmail({
+    toEmail: supportEmail,
+    toName: 'FATSLY Studio Support',
+    subject: `[FATSLY Contact] Message de ${params.name}`,
+    htmlContent: html,
+  });
+}
+

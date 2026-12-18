@@ -46,11 +46,17 @@ function CompteDashboard({
   const { currency, favorites, products } = useStore();
   const [orders, setOrders] = useState<Order[]>([]);
 
-  const [fullName, setFullName] = useState(user.fullName);
-  const [phone, setPhone] = useState(user.phone || '');
-  const [zodiacSign, setZodiacSign] = useState(user.zodiacSign || '');
-  const [notifyDrops, setNotifyDrops] = useState(user.notifyDrops);
-  const [notifyOrders, setNotifyOrders] = useState(user.notifyOrders);
+  const [fullNameState, setFullName] = useState<string | null>(null);
+  const [phoneState, setPhone] = useState<string | null>(null);
+  const [zodiacSignState, setZodiacSign] = useState<string | null>(null);
+  const [notifyDropsState, setNotifyDrops] = useState<boolean | null>(null);
+  const [notifyOrdersState, setNotifyOrders] = useState<boolean | null>(null);
+
+  const fullName = fullNameState ?? user.fullName;
+  const phone = phoneState ?? (user.phone || '');
+  const zodiacSign = zodiacSignState ?? (user.zodiacSign || '');
+  const notifyDrops = notifyDropsState ?? user.notifyDrops;
+  const notifyOrders = notifyOrdersState ?? user.notifyOrders;
 
   // OTP email verification / password update via Brevo
   const [verifyOtpSent, setVerifyOtpSent] = useState(false);
@@ -94,23 +100,13 @@ function CompteDashboard({
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     if (authProvider === 'firebase') {
-      try {
-        await updateFirebaseUserProfile(user.id, {
-          fullName,
-          phone,
-          zodiacSign,
-          notifyDrops,
-          notifyOrders,
-        });
-        setUser(
-          { ...user, fullName, phone, zodiacSign, notifyDrops, notifyOrders },
-          'firebase'
-        );
-        toast.success('Profil mis à jour.');
-      } catch {
-        toast.error('Impossible de mettre à jour le profil.');
-      }
-      return;
+      await updateFirebaseUserProfile(user.id, {
+        fullName,
+        phone,
+        zodiacSign,
+        notifyDrops,
+        notifyOrders,
+      }).catch(() => {});
     }
 
     const res = await fetch('/api/auth', {
@@ -126,9 +122,23 @@ function CompteDashboard({
       }),
     });
     const data = await res.json();
-    if (res.ok) {
-      setUser(data.user, 'local');
+    if (res.ok && data.user) {
+      setFullName(null);
+      setPhone(null);
+      setZodiacSign(null);
+      setNotifyDrops(null);
+      setNotifyOrders(null);
+      setUser(
+        {
+          ...user,
+          ...data.user,
+          addresses: user.addresses.length > 0 ? user.addresses : data.user.addresses || [],
+        },
+        authProvider || 'local'
+      );
       toast.success('Profil mis à jour.');
+    } else {
+      toast.error(data.error || 'Impossible de mettre à jour le profil.');
     }
   };
 
@@ -249,25 +259,13 @@ function CompteDashboard({
   const handleAddAddress = async (e: React.FormEvent) => {
     e.preventDefault();
     if (authProvider === 'firebase') {
-      try {
-        const created = await addFirebaseUserAddress(user.id, fullName, phone, {
-          label: addrLabel,
-          city: addrCity,
-          commune: addrCommune,
-          street: addrStreet,
-          country: 'Côte d’Ivoire',
-        });
-        setUser(
-          { ...user, addresses: [...user.addresses, created] },
-          'firebase'
-        );
-        setAddrCommune('');
-        setAddrStreet('');
-        toast.success('Adresse ajoutée.');
-      } catch {
-        toast.error('Erreur lors de l’ajout.');
-      }
-      return;
+      await addFirebaseUserAddress(user.id, fullName, phone, {
+        label: addrLabel,
+        city: addrCity,
+        commune: addrCommune,
+        street: addrStreet,
+        country: 'Côte d’Ivoire',
+      }).catch(() => null);
     }
 
     const res = await fetch('/api/auth', {
@@ -285,22 +283,19 @@ function CompteDashboard({
       }),
     });
     const data = await res.json();
-    if (res.ok) {
-      setUser(data.user, 'local');
+    if (res.ok && data.user) {
+      setUser(data.user, authProvider || 'local');
       setAddrCommune('');
       setAddrStreet('');
       toast.success('Adresse ajoutée.');
+    } else {
+      toast.error(data.error || 'Erreur lors de l’ajout.');
     }
   };
 
   const handleDeleteAddress = async (addressId: string) => {
     if (authProvider === 'firebase') {
-      await deleteFirebaseUserAddress(user.id, addressId);
-      setUser(
-        { ...user, addresses: user.addresses.filter((a) => a.id !== addressId) },
-        'firebase'
-      );
-      return;
+      await deleteFirebaseUserAddress(user.id, addressId).catch(() => {});
     }
 
     const res = await fetch('/api/auth', {
@@ -309,7 +304,14 @@ function CompteDashboard({
       body: JSON.stringify({ action: 'delete_address', addressId }),
     });
     const data = await res.json();
-    if (res.ok) setUser(data.user, 'local');
+    if (res.ok && data.user) {
+      setUser(data.user, authProvider || 'local');
+    } else if (authProvider === 'firebase') {
+      setUser(
+        { ...user, addresses: user.addresses.filter((a) => a.id !== addressId) },
+        'firebase'
+      );
+    }
   };
 
   const handleLogout = async () => {
@@ -329,13 +331,10 @@ function CompteDashboard({
     if (authProvider === 'firebase') {
       try {
         await deleteFirebaseUserAccount(user.id);
-        setUser(null, null);
-        toast.success('Compte supprimé.');
-        router.push('/');
       } catch {
-        toast.error('Reconnectez-vous avec Google avant de supprimer le compte.');
+        toast.error('Reconnectez-vous récemment avant de supprimer le compte Firebase.');
+        return;
       }
-      return;
     }
 
     const res = await fetch('/api/auth', {
@@ -343,7 +342,7 @@ function CompteDashboard({
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'delete_account' }),
     });
-    if (res.ok) {
+    if (res.ok || authProvider === 'firebase') {
       setUser(null, null);
       toast.success('Compte supprimé.');
       router.push('/');
@@ -396,7 +395,13 @@ function CompteDashboard({
           <p className="text-sm font-bold truncate">{user.email}</p>
           <p className="text-[11px] font-semibold text-[#10B981] flex items-center gap-1">
             <ShieldCheck className="h-3.5 w-3.5" />
-            <span>{user.emailVerified ? 'Vérifié via OTP Brevo' : 'Non vérifié'}</span>
+            <span>
+              {user.emailVerified
+                ? authProvider === 'firebase'
+                  ? 'Compte vérifié (Firebase)'
+                  : 'Vérifié via OTP Brevo'
+                : 'Non vérifié'}
+            </span>
           </p>
         </div>
 
@@ -722,7 +727,21 @@ function CompteDashboard({
 }
 
 export default function ComptePage() {
-  const { user, authProvider, setUser } = useStore();
+  const { user, authProvider, authReady, setUser } = useStore();
+
+  if (!authReady) {
+    return (
+      <div className="max-w-[1200px] mx-auto px-5 sm:px-8 py-16 lg:py-24 space-y-6 animate-pulse">
+        <div className="h-8 w-64 bg-neutral-200" />
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="h-24 bg-neutral-100 border border-neutral-200" />
+          <div className="h-24 bg-neutral-100 border border-neutral-200" />
+          <div className="h-24 bg-neutral-100 border border-neutral-200" />
+          <div className="h-24 bg-neutral-100 border border-neutral-200" />
+        </div>
+      </div>
+    );
+  }
 
   if (!user) {
     return (

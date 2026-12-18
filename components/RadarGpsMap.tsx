@@ -3,9 +3,11 @@
 // Source: Adapted from Google Maps Platform Code Assist React Autocomplete pattern
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  APILoadingStatus,
   AdvancedMarker,
   Map as GoogleMap,
   MapMouseEvent,
+  useApiLoadingStatus,
   useMap,
   useMapsLibrary,
 } from '@vis.gl/react-google-maps';
@@ -241,6 +243,9 @@ function RadarGpsMapInner({
   heightClassName,
 }: RadarGpsMapProps) {
   const { demand, wsConnected, sendDemandPing } = useRealtime();
+  const apiStatus = useApiLoadingStatus();
+  const mapLoadFailed =
+    apiStatus === APILoadingStatus.FAILED || apiStatus === APILoadingStatus.AUTH_FAILURE;
 
   const initialPos = selectedCoordinates
     ? { lat: selectedCoordinates.lat, lng: selectedCoordinates.lng }
@@ -480,6 +485,19 @@ function RadarGpsMapInner({
           </AdvancedMarker>
         )}
       </GoogleMap>
+
+      {mapLoadFailed && (
+        <div className="absolute inset-0 z-10 flex items-center justify-center bg-neutral-950/85 p-6 text-center text-white">
+          <div className="max-w-sm space-y-2 text-xs">
+            <p className="font-bold uppercase tracking-wider text-[#F97316]">
+              Chargement Google Maps impossible
+            </p>
+            <p className="text-white/75">
+              Vérifiez votre connexion réseau ou les autorisations de domaine de votre clé Google Maps Platform.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Top-Left Floating Glassmorphism Status Card */}
       <div className="absolute top-3 left-3 right-16 sm:right-auto sm:max-w-[310px] z-20 space-y-2">

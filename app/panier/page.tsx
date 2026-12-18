@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import { ArrowRight, Minus, Plus, ShoppingBag, Trash2 } from 'lucide-react';
 import { useStore } from '@/lib/store-context';
 import { formatPrice, getT } from '@/lib/i18n';
@@ -20,8 +21,9 @@ export default function PanierPage() {
     applyPromoCode,
   } = useStore();
   const t = getT(locale);
-  const [promoInput, setPromoInput] = useState(promoCode);
+  const [promoInputState, setPromoInput] = useState<string | null>(null);
   const [promoMsg, setPromoMsg] = useState('');
+  const promoInput = promoInputState ?? promoCode;
 
   const subtotal = cart.reduce((sum, i) => sum + i.priceFcfa * i.quantity, 0);
   const discount = Math.round((subtotal * promoDiscountPercent) / 100);
@@ -62,14 +64,30 @@ export default function PanierPage() {
                 key={`${item.productId}-${item.size}-${item.color}`}
                 className="py-6 flex gap-5 items-center"
               >
-                <div className="w-24 h-28 bg-[#111113] text-white shrink-0 flex flex-col items-center justify-center">
-                  <span className="font-display text-xl font-extrabold">
-                    {item.signNumber || '00'}
-                  </span>
-                  <span className="text-[10px] uppercase tracking-widest text-neutral-400">
-                    {item.category}
-                  </span>
-                </div>
+                {item.image ? (
+                  <Link
+                    href={`/produit/${item.slug}`}
+                    className="relative w-24 h-28 bg-[#F7F7F7] border border-neutral-200 shrink-0 overflow-hidden"
+                  >
+                    <Image
+                      src={item.image}
+                      alt={locale === 'fr' ? item.nameFr : item.nameEn}
+                      fill
+                      sizes="96px"
+                      referrerPolicy="no-referrer"
+                      className="object-contain p-1.5"
+                    />
+                  </Link>
+                ) : (
+                  <div className="w-24 h-28 bg-[#111113] text-white shrink-0 flex flex-col items-center justify-center">
+                    <span className="font-display text-xl font-extrabold">
+                      {item.signNumber || '00'}
+                    </span>
+                    <span className="text-[10px] uppercase tracking-widest text-neutral-400">
+                      {item.category}
+                    </span>
+                  </div>
+                )}
 
                 <div className="flex-1 min-w-0">
                   <Link

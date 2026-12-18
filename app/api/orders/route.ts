@@ -263,7 +263,7 @@ export async function POST(req: NextRequest) {
   if (paymentMethod === 'stripe' && process.env.STRIPE_SECRET_KEY) {
     try {
       const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
-      const origin = process.env.NEXT_PUBLIC_APP_URL || process.env.APP_URL || 'http://localhost:3000';
+      const origin = process.env.NEXT_PUBLIC_APP_URL || process.env.APP_URL || req.nextUrl.origin;
       const session = await stripe.checkout.sessions.create({
         mode: 'payment',
         customer_email: newOrder.customerEmail,
@@ -324,7 +324,7 @@ export async function POST(req: NextRequest) {
     setSecureSessionCookie(
       response,
       USER_COOKIE_NAME,
-      signToken({ userId: createdUserPayload.id, role: 'customer' })
+      await signToken({ userId: createdUserPayload.id, role: 'customer' })
     );
   }
 

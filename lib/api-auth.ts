@@ -37,7 +37,7 @@ export async function getAuthenticatedUserId(): Promise<string | null> {
   const cookieStore = await cookies();
   const token = cookieStore.get(USER_COOKIE_NAME)?.value;
   if (!token) return null;
-  const payload = verifyToken(token);
+  const payload = await verifyToken(token);
   if (!payload || typeof payload.userId !== 'string') return null;
   return payload.userId;
 }
@@ -46,7 +46,7 @@ export async function isAdminAuthenticated(): Promise<boolean> {
   const cookieStore = await cookies();
   const token = cookieStore.get(ADMIN_COOKIE_NAME)?.value;
   if (!token) return false;
-  const payload = verifyToken(token);
+  const payload = await verifyToken(token);
   return Boolean(payload && payload.role === 'admin');
 }
 

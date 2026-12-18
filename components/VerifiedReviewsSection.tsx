@@ -41,8 +41,8 @@ function resizeImageToDataUrl(file: File, maxDim = 640): Promise<string> {
 export function VerifiedReviewsSection({ product }: { product: Product }) {
   const { locale, user, refreshProducts } = useStore();
   const [formOpen, setFormOpen] = useState(false);
-  const [author, setAuthor] = useState(user?.fullName || '');
-  const [email, setEmail] = useState(user?.email || '');
+  const [authorState, setAuthor] = useState<string | null>(null);
+  const [emailState, setEmail] = useState<string | null>(null);
   const [trackingCode, setTrackingCode] = useState('');
   const [rating, setRating] = useState(5);
   const [comment, setComment] = useState('');
@@ -50,6 +50,9 @@ export function VerifiedReviewsSection({ product }: { product: Product }) {
   const [turnstileToken, setTurnstileToken] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [previewPhoto, setPreviewPhoto] = useState<string | null>(null);
+
+  const author = authorState ?? (user?.fullName || '');
+  const email = emailState ?? (user?.email || '');
 
   const reviews = product.reviews || [];
   const averageRating =

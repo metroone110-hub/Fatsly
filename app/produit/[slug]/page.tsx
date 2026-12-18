@@ -76,7 +76,7 @@ export default function ProductDetailPage() {
       size: selectedSize,
       color: selectedColor?.nameFr || 'Noir',
       quantity: 1,
-      image: product.images[0],
+      image: product.images[selectedColorIdx] || product.images[0],
       category: product.category,
       signNumber: product.signNumber,
       accentColor: product.accentColor,

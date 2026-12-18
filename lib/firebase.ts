@@ -2,11 +2,19 @@
 
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import {
+  createUserWithEmailAndPassword,
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
+  updateProfile,
   User as FirebaseUser,
+  UserCredential,
 } from 'firebase/auth';
 import {
   collection,
@@ -31,6 +39,7 @@ const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export enum OperationType {
   CREATE = 'create',
@@ -84,6 +93,90 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
+export function getFirebaseErrorCode(err: unknown): string {
+  if (err && typeof err === 'object' && 'code' in err && typeof err.code === 'string') {
+    return err.code;
+  }
+  const msg = err instanceof Error ? err.message : String(err || '');
+  const match = msg.match(/auth\/[a-z0-9-]+/i);
+  return match ? match[0].toLowerCase() : '';
+}
+
+export function formatFirebaseAuthError(err: unknown): {
+  code: string;
+  message: string;
+  cancelled?: boolean;
+} {
+  const code = getFirebaseErrorCode(err);
+  const host = typeof window !== 'undefined' ? window.location.hostname : '';
+
+  switch (code) {
+    case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
+      return {
+        code,
+        cancelled: true,
+        message: 'Fenêtre de connexion Google fermée.',
+      };
+    case 'auth/unauthorized-domain':
+      return {
+        code,
+        message: host
+          ? `Domaine « ${host} » non autorisé dans Firebase Authentication (Paramètres > Domaines autorisés).`
+          : 'Ce domaine doit être ajouté aux domaines autorisés dans Firebase Authentication.',
+      };
+    case 'auth/operation-not-allowed':
+      return {
+        code,
+        message:
+          'Ce mode de connexion est désactivé dans Firebase Authentication (Méthodes de connexion).',
+      };
+    case 'auth/popup-blocked':
+    case 'auth/operation-not-supported-in-this-environment':
+      return {
+        code,
+        message: 'Redirection sécurisée vers Google en cours...',
+      };
+    case 'auth/email-already-in-use':
+      return {
+        code,
+        message: 'Un compte existe déjà avec cette adresse e-mail.',
+      };
+    case 'auth/invalid-email':
+      return {
+        code,
+        message: 'Adresse e-mail invalide.',
+      };
+    case 'auth/weak-password':
+      return {
+        code,
+        message: 'Le mot de passe doit contenir au moins 6 caractères.',
+      };
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return {
+        code,
+        message: 'Email ou mot de passe incorrect.',
+      };
+    case 'auth/too-many-requests':
+      return {
+        code,
+        message: 'Trop de tentatives. Patientez quelques instants avant de réessayer.',
+      };
+    case 'auth/network-request-failed':
+      return {
+        code,
+        message: 'Connexion réseau instable. Vérifiez votre accès internet.',
+      };
+    default:
+      return {
+        code,
+        message: 'Impossible de finaliser la connexion Google.',
+      };
+  }
+}
+
 async function testConnection() {
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
@@ -98,8 +191,68 @@ if (typeof window !== 'undefined') {
   void testConnection();
 }
 
-export async function signInWithGoogle() {
-  return signInWithPopup(auth, googleProvider);
+export async function signInWithGoogle(): Promise<UserCredential | null> {
+  try {
+    return await signInWithPopup(auth, googleProvider);
+  } catch (err) {
+    const code = getFirebaseErrorCode(err);
+    if (
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment'
+    ) {
+      await signInWithRedirect(auth, googleProvider);
+      return null;
+    }
+    throw err;
+  }
+}
+
+export async function consumeGoogleRedirectResult(): Promise<UserCredential | null> {
+  try {
+    return await getRedirectResult(auth);
+  } catch (err) {
+    const code = getFirebaseErrorCode(err);
+    if (code && code !== 'auth/no-current-user') {
+      throw err;
+    }
+    return null;
+  }
+}
+
+export async function signUpWithFirebaseEmail(params: {
+  email: string;
+  password: string;
+  fullName: string;
+}): Promise<UserCredential> {
+  const credential = await createUserWithEmailAndPassword(
+    auth,
+    params.email.trim().toLowerCase(),
+    params.password
+  );
+  if (params.fullName.trim()) {
+    await updateProfile(credential.user, {
+      displayName: params.fullName.trim().slice(0, 120),
+    }).catch(() => {});
+  }
+  await sendEmailVerification(credential.user).catch(() => {});
+  return credential;
+}
+
+export async function signInWithFirebaseEmail(
+  email: string,
+  password: string
+): Promise<UserCredential> {
+  return signInWithEmailAndPassword(auth, email.trim().toLowerCase(), password);
+}
+
+export async function sendFirebasePasswordReset(email: string): Promise<void> {
+  await sendPasswordResetEmail(auth, email.trim().toLowerCase());
+}
+
+export async function sendFirebaseVerificationEmail(): Promise<boolean> {
+  if (!auth.currentUser || auth.currentUser.emailVerified) return false;
+  await sendEmailVerification(auth.currentUser);
+  return true;
 }
 
 export async function firebaseLogOut() {
@@ -107,6 +260,24 @@ export async function firebaseLogOut() {
 }
 
 export async function syncFirebaseUserProfile(fbUser: FirebaseUser): Promise<UserProfile> {
+  // Security rules mandate email_verified == true for Firestore writes on /users/{uid}.
+  // When an Email/Password user is verified via Brevo OTP but hasn't clicked Firebase's link yet,
+  // avoid triggering a noisy permission-denied error and rely on the server session profile instead.
+  if (!fbUser.emailVerified) {
+    return {
+      id: fbUser.uid,
+      email: fbUser.email || '',
+      fullName: fbUser.displayName || 'Client FATSLY',
+      phone: '',
+      role: 'customer',
+      emailVerified: false,
+      notifyDrops: true,
+      notifyOrders: true,
+      addresses: [],
+      createdAt: fbUser.metadata.creationTime || new Date().toISOString(),
+    };
+  }
+
   const userPath = `users/${fbUser.uid}`;
   const userRef = doc(db, 'users', fbUser.uid);
 
@@ -169,10 +340,11 @@ export async function syncFirebaseUserProfile(fbUser: FirebaseUser): Promise<Use
     phone: typeof data?.phone === 'string' ? data.phone : '',
     zodiacSign: typeof data?.zodiacSign === 'string' ? data.zodiacSign : undefined,
     role: 'customer',
+    emailVerified: fbUser.emailVerified,
     notifyDrops: typeof data?.notifyDrops === 'boolean' ? data.notifyDrops : true,
     notifyOrders: typeof data?.notifyOrders === 'boolean' ? data.notifyOrders : true,
     addresses,
-    createdAt: new Date().toISOString(),
+    createdAt: fbUser.metadata.creationTime || new Date().toISOString(),
   };
 }
 
@@ -186,6 +358,7 @@ export async function updateFirebaseUserProfile(
     notifyOrders: boolean;
   }
 ) {
+  if (!auth.currentUser?.emailVerified) return;
   const userPath = `users/${uid}`;
   try {
     await updateDoc(doc(db, 'users', uid), {
@@ -208,6 +381,22 @@ export async function addFirebaseUserAddress(
   addr: { label: string; city: string; commune: string; street: string; country: string }
 ): Promise<UserAddress> {
   const addrId = `addr-${Date.now()}`;
+  const result: UserAddress = {
+    id: addrId,
+    label: addr.label || 'Domicile',
+    fullName,
+    phone,
+    city: addr.city,
+    commune: addr.commune,
+    street: addr.street,
+    country: addr.country || 'Côte d’Ivoire',
+    isDefault: false,
+  };
+
+  if (!auth.currentUser?.emailVerified) {
+    return result;
+  }
+
   const addrPath = `users/${uid}/addresses/${addrId}`;
   try {
     await setDoc(doc(db, 'users', uid, 'addresses', addrId), {
@@ -226,20 +415,11 @@ export async function addFirebaseUserAddress(
     handleFirestoreError(err, OperationType.CREATE, addrPath);
   }
 
-  return {
-    id: addrId,
-    label: addr.label || 'Domicile',
-    fullName,
-    phone,
-    city: addr.city,
-    commune: addr.commune,
-    street: addr.street,
-    country: addr.country || 'Côte d’Ivoire',
-    isDefault: false,
-  };
+  return result;
 }
 
 export async function deleteFirebaseUserAddress(uid: string, addrId: string) {
+  if (!auth.currentUser?.emailVerified) return;
   const addrPath = `users/${uid}/addresses/${addrId}`;
   try {
     await deleteDoc(doc(db, 'users', uid, 'addresses', addrId));
@@ -251,7 +431,9 @@ export async function deleteFirebaseUserAddress(uid: string, addrId: string) {
 export async function deleteFirebaseUserAccount(uid: string) {
   const userPath = `users/${uid}`;
   try {
-    await deleteDoc(doc(db, 'users', uid));
+    if (auth.currentUser?.emailVerified) {
+      await deleteDoc(doc(db, 'users', uid)).catch(() => {});
+    }
     if (auth.currentUser) {
       await auth.currentUser.delete();
     }

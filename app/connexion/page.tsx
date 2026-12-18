@@ -5,7 +5,17 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowRight, KeyRound, LogOut, Mail, ShieldCheck, Sparkles, User } from 'lucide-react';
 import { useStore } from '@/lib/store-context';
-import { firebaseLogOut, signInWithGoogle, syncFirebaseUserProfile } from '@/lib/firebase';
+import {
+  firebaseLogOut,
+  formatFirebaseAuthError,
+  getFirebaseErrorCode,
+  sendFirebasePasswordReset,
+  signInWithFirebaseEmail,
+  signInWithGoogle,
+  signUpWithFirebaseEmail,
+  syncFirebaseUserProfile,
+} from '@/lib/firebase';
+import { UserProfile } from '@/lib/types';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -22,14 +32,14 @@ export default function ConnexionPage() {
   const [loginPassword, setLoginPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
 
-  // Forgot password via Brevo OTP
+  // Forgot password via Brevo OTP + Firebase reset
   const [forgotMode, setForgotMode] = useState(false);
   const [forgotOtpSent, setForgotOtpSent] = useState(false);
   const [forgotChallenge, setForgotChallenge] = useState('');
   const [forgotOtpCode, setForgotOtpCode] = useState('');
   const [forgotNewPassword, setForgotNewPassword] = useState('');
 
-  // Register state + Brevo OTP 2-step
+  // Register state + Brevo OTP 2-step + Firebase Auth sync
   const [regName, setRegName] = useState('');
   const [regEmail, setRegEmail] = useState('');
   const [regPhone, setRegPhone] = useState('');
@@ -61,8 +71,21 @@ export default function ConnexionPage() {
     toast.success('Session fermée.');
   };
 
-  // If already logged in, display complete Profile card instead of login bar!
-  if (authReady && user) {
+  if (!authReady) {
+    return (
+      <div className="max-w-[540px] mx-auto px-5 py-20 lg:py-28">
+        <div className="border border-neutral-200 p-8 bg-white space-y-4 animate-pulse">
+          <div className="h-3 w-36 bg-neutral-200" />
+          <div className="h-8 w-52 bg-neutral-200" />
+          <div className="h-11 w-full bg-neutral-100" />
+          <div className="h-11 w-full bg-neutral-100" />
+        </div>
+      </div>
+    );
+  }
+
+  // If already logged in, display complete Profile card instead of login bar
+  if (user) {
     const sign = getSignBySlug(user.zodiacSign);
     return (
       <div className="max-w-[640px] mx-auto px-5 py-14 lg:py-24 space-y-6">
@@ -78,7 +101,7 @@ export default function ConnexionPage() {
 
         <div className="border border-neutral-200 bg-white p-6 sm:p-8 space-y-6">
           <div className="flex items-center gap-4 pb-5 border-b border-neutral-100">
-            <div className="h-14 w-14 rounded-full bg-[#0A0A0A] text-white font-display text-lg font-extrabold flex items-center justify-center">
+            <div className="h-14 w-14 rounded-full bg-[#0A0A0A] text-white font-display text-lg font-extrabold flex items-center justify-center shrink-0">
               {user.fullName
                 .split(' ')
                 .map((p) => p[0])
@@ -86,9 +109,11 @@ export default function ConnexionPage() {
                 .slice(0, 2)
                 .toUpperCase()}
             </div>
-            <div>
-              <h2 className="font-display text-xl font-extrabold uppercase">{user.fullName}</h2>
-              <p className="text-sm text-neutral-600">{user.email}</p>
+            <div className="min-w-0">
+              <h2 className="font-display text-xl font-extrabold uppercase truncate">
+                {user.fullName}
+              </h2>
+              <p className="text-sm text-neutral-600 truncate">{user.email}</p>
             </div>
           </div>
 
@@ -110,10 +135,14 @@ export default function ConnexionPage() {
             </div>
             <div className="p-3.5 bg-[#F7F7F7] border border-neutral-200">
               <p className="text-[10px] font-bold uppercase tracking-widest text-neutral-400">
-                Statut e-mail
+                Statut du compte
               </p>
               <p className="font-semibold mt-1 text-[#10B981]">
-                {user.emailVerified ? 'Vérifié via OTP Brevo' : 'Actif'}
+                {user.emailVerified
+                  ? authProvider === 'firebase'
+                    ? 'Vérifié (Firebase / Google)'
+                    : 'Vérifié via OTP Brevo'
+                  : 'Actif'}
               </p>
             </div>
             <div className="p-3.5 bg-[#F7F7F7] border border-neutral-200">
@@ -142,10 +171,98 @@ export default function ConnexionPage() {
     );
   }
 
+  const establishFirebaseBackendSession = async (
+    fbUser: import('firebase/auth').User,
+    overrides?: { fullName?: string; phone?: string; zodiacSign?: string; remember?: boolean }
+  ): Promise<UserProfile> => {
+    let profile: UserProfile = {
+      id: fbUser.uid,
+      email: fbUser.email || '',
+      fullName: overrides?.fullName || fbUser.displayName || 'Client FATSLY',
+      phone: overrides?.phone || '',
+      zodiacSign: overrides?.zodiacSign,
+      role: 'customer',
+      emailVerified: fbUser.emailVerified,
+      notifyDrops: true,
+      notifyOrders: true,
+      addresses: [],
+      createdAt: fbUser.metadata.creationTime || new Date().toISOString(),
+    };
+
+    try {
+      profile = await syncFirebaseUserProfile(fbUser);
+    } catch {
+      // Keep fallback if Firestore rules block or client is offline
+    }
+
+    try {
+      const idToken = await fbUser.getIdToken();
+      const res = await fetch('/api/auth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'firebase_session',
+          idToken,
+          fullName: overrides?.fullName || profile.fullName,
+          phone: overrides?.phone || profile.phone,
+          zodiacSign: overrides?.zodiacSign || profile.zodiacSign,
+          rememberMe: overrides?.remember ?? true,
+        }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { user?: UserProfile };
+        if (data.user) {
+          profile = {
+            ...data.user,
+            fullName:
+              data.user.fullName && data.user.fullName !== 'Client FATSLY'
+                ? data.user.fullName
+                : profile.fullName,
+            phone: data.user.phone || profile.phone,
+            zodiacSign: data.user.zodiacSign || profile.zodiacSign,
+            emailVerified: Boolean(data.user.emailVerified || profile.emailVerified),
+            addresses:
+              profile.addresses.length > 0 ? profile.addresses : data.user.addresses || [],
+          };
+        }
+      }
+    } catch {
+      // Non-fatal if server session endpoint is unreachable
+    }
+
+    return profile;
+  };
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
     try {
+      // 1. Try Firebase Email/Password authentication first
+      try {
+        const credential = await signInWithFirebaseEmail(loginEmail, loginPassword);
+        const profile = await establishFirebaseBackendSession(credential.user, {
+          remember: rememberMe,
+        });
+        setUser(profile, 'firebase');
+        toast.success('Bon retour chez FATSLY.');
+        router.push('/compte');
+        return;
+      } catch (fbErr) {
+        const code = getFirebaseErrorCode(fbErr);
+        // Fall back to server OTP/password store for legacy or disabled Email/Password Firebase setups
+        if (
+          code !== 'auth/user-not-found' &&
+          code !== 'auth/invalid-credential' &&
+          code !== 'auth/wrong-password' &&
+          code !== 'auth/operation-not-allowed' &&
+          code !== 'auth/unauthorized-domain'
+        ) {
+          toast.error(formatFirebaseAuthError(fbErr).message);
+          return;
+        }
+      }
+
+      // 2. Fallback to FATSLY backend authentication
       const res = await fetch('/api/auth', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -159,7 +276,7 @@ export default function ConnexionPage() {
       });
       const data = await res.json();
       if (!res.ok) {
-        toast.error(data.error || 'Connexion impossible.');
+        toast.error(data.error || 'Email ou mot de passe incorrect.');
       } else {
         setUser(data.user, 'local');
         toast.success('Bon retour chez FATSLY.');
@@ -176,17 +293,20 @@ export default function ConnexionPage() {
     e.preventDefault();
     setLoading(true);
     try {
-      const res = await fetch('/api/otp', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email: loginEmail,
-          purpose: 'reset_password',
-          turnstileToken: loginTurnstile || undefined,
+      const [otpRes] = await Promise.all([
+        fetch('/api/otp', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: loginEmail,
+            purpose: 'reset_password',
+            turnstileToken: loginTurnstile || undefined,
+          }),
         }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
+        sendFirebasePasswordReset(loginEmail).catch(() => {}),
+      ]);
+      const data = await otpRes.json();
+      if (!otpRes.ok) {
         toast.error(data.error || 'Envoi OTP impossible.');
         return;
       }
@@ -286,11 +406,31 @@ export default function ConnexionPage() {
       const data = await res.json();
       if (!res.ok) {
         toast.error(data.error || 'Inscription impossible.');
-      } else {
-        setUser(data.user, 'local');
-        toast.success('Compte vérifié et créé ! Bienvenue chez FATSLY.');
-        router.push('/compte');
+        return;
       }
+
+      // Sync the verified customer with Firebase Auth as well
+      let finalUser: UserProfile = data.user;
+      let provider: 'firebase' | 'local' = 'local';
+      try {
+        const fbCred = await signUpWithFirebaseEmail({
+          email: regEmail,
+          password: regPassword,
+          fullName: regName,
+        });
+        finalUser = await establishFirebaseBackendSession(fbCred.user, {
+          fullName: regName,
+          phone: regPhone,
+          zodiacSign: regSign || undefined,
+        });
+        provider = 'firebase';
+      } catch {
+        // Keep verified Brevo OTP session if Firebase Email/Password provider is not enabled yet
+      }
+
+      setUser(finalUser, provider);
+      toast.success('Compte vérifié et créé ! Bienvenue chez FATSLY.');
+      router.push('/compte');
     } catch {
       toast.error('Erreur réseau.');
     } finally {
@@ -302,16 +442,20 @@ export default function ConnexionPage() {
     setLoading(true);
     try {
       const credential = await signInWithGoogle();
-      const profile = await syncFirebaseUserProfile(credential.user);
+      if (!credential) {
+        toast.info('Redirection sécurisée vers Google...');
+        return;
+      }
+      const profile = await establishFirebaseBackendSession(credential.user);
       setUser(profile, 'firebase');
       toast.success(`Bienvenue ${profile.fullName}`);
       router.push('/compte');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      if (msg.includes('popup-closed-by-user')) {
-        toast.info('Connexion Google annulée.');
+      const formatted = formatFirebaseAuthError(err);
+      if (formatted.cancelled) {
+        toast.info(formatted.message);
       } else {
-        toast.error('Impossible de finaliser la connexion Google.');
+        toast.error(formatted.message);
       }
     } finally {
       setLoading(false);
@@ -454,6 +598,7 @@ export default function ConnexionPage() {
                 <Button
                   type="button"
                   variant="outline"
+                  disabled={loading}
                   onClick={handleGoogleOAuth}
                   className="w-full"
                 >
@@ -615,6 +760,7 @@ export default function ConnexionPage() {
                 <Button
                   type="button"
                   variant="outline"
+                  disabled={loading}
                   onClick={handleGoogleOAuth}
                   className="w-full"
                 >

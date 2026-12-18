@@ -20,7 +20,12 @@ function hashOtpCode(salt: string, code: string): string {
   return crypto.createHash('sha256').update(`${salt}:${code.trim()}`).digest('hex');
 }
 
-export function createOtpChallenge(email: string, purpose: OtpPurpose, code: string): string {
+export async function createOtpChallenge(
+  email: string,
+  purpose: OtpPurpose,
+  code: string
+): Promise<string> {
+  const secret = await getSessionSecret();
   const salt = crypto.randomBytes(12).toString('hex');
   const payload: OtpTokenPayload = {
     email: email.trim().toLowerCase(),
@@ -31,18 +36,18 @@ export function createOtpChallenge(email: string, purpose: OtpPurpose, code: str
   };
   const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
   const sig = crypto
-    .createHmac('sha256', getSessionSecret())
+    .createHmac('sha256', secret)
     .update(encoded)
     .digest('base64url');
   return `${encoded}.${sig}`;
 }
 
-export function verifyOtpChallenge(
+export async function verifyOtpChallenge(
   challengeToken: string | undefined,
   email: string,
   purpose: OtpPurpose,
   submittedCode: string | undefined
-): { ok: boolean; error?: string } {
+): Promise<{ ok: boolean; error?: string }> {
   const token = typeof challengeToken === 'string' ? challengeToken.trim() : '';
   const code = typeof submittedCode === 'string' ? submittedCode.replace(/\s+/g, '') : '';
 
@@ -59,9 +64,10 @@ export function verifyOtpChallenge(
     };
   }
 
+  const secret = await getSessionSecret();
   const [encoded, sig] = token.split('.');
   const expectedSig = crypto
-    .createHmac('sha256', getSessionSecret())
+    .createHmac('sha256', secret)
     .update(encoded)
     .digest('base64url');
 

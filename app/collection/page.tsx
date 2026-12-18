@@ -16,12 +16,14 @@ function CollectionContent() {
   const initialCategory = (searchParams.get('category') as ProductCategory | 'all') || 'all';
   const initialGender = searchParams.get('gender') || 'all';
   const initialSign = searchParams.get('sign') || 'all';
+  const initialNewOnly = searchParams.get('filter') === 'nouveautes';
 
   const [category, setCategory] = useState<string>(initialCategory);
   const [gender, setGender] = useState<string>(initialGender);
   const [signSlug, setSignSlug] = useState<string>(initialSign);
   const [sizeFilter, setSizeFilter] = useState<string>('all');
   const [onlyAvailable, setOnlyAvailable] = useState<boolean>(false);
+  const [onlyNew, setOnlyNew] = useState<boolean>(initialNewOnly);
   const [maxPrice, setMaxPrice] = useState<number>(60000);
   const [sortBy, setSortBy] = useState<'featured' | 'price-asc' | 'price-desc'>('featured');
   const [visibleCount, setVisibleCount] = useState<number>(12);
@@ -34,6 +36,7 @@ function CollectionContent() {
       if (signSlug !== 'all' && p.signSlug !== signSlug) return false;
       if (sizeFilter !== 'all' && !(sizeFilter in p.sizeStock)) return false;
       if (onlyAvailable && !p.available) return false;
+      if (onlyNew && !p.isNew) return false;
       if (p.priceFcfa > maxPrice) return false;
       return true;
     });
@@ -45,7 +48,7 @@ function CollectionContent() {
       return [...list].sort((a, b) => b.priceFcfa - a.priceFcfa);
     }
     return list;
-  }, [products, category, gender, signSlug, sizeFilter, onlyAvailable, maxPrice, sortBy]);
+  }, [products, category, gender, signSlug, sizeFilter, onlyAvailable, onlyNew, maxPrice, sortBy]);
 
   const resetFilters = () => {
     setCategory('all');
@@ -53,6 +56,7 @@ function CollectionContent() {
     setSignSlug('all');
     setSizeFilter('all');
     setOnlyAvailable(false);
+    setOnlyNew(false);
     setMaxPrice(60000);
     setSortBy('featured');
   };
@@ -214,7 +218,7 @@ function CollectionContent() {
             </div>
             <input
               type="range"
-              min={10000}
+              min={5000}
               max={60000}
               step={2500}
               value={maxPrice}
@@ -223,8 +227,17 @@ function CollectionContent() {
             />
           </div>
 
-          {/* Disponibilité */}
-          <div className="pt-4 border-t border-neutral-200">
+          {/* Nouveautés & Disponibilité */}
+          <div className="pt-4 border-t border-neutral-200 space-y-2.5">
+            <label className="flex items-center gap-2.5 text-sm font-medium cursor-pointer">
+              <input
+                type="checkbox"
+                checked={onlyNew}
+                onChange={(e) => setOnlyNew(e.target.checked)}
+                className="h-4 w-4 accent-[#0A0A0A]"
+              />
+              <span>Nouveautés uniquement</span>
+            </label>
             <label className="flex items-center gap-2.5 text-sm font-medium cursor-pointer">
               <input
                 type="checkbox"

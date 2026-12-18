@@ -75,7 +75,7 @@ export async function POST(req: NextRequest) {
     await writeStore(store);
 
     const res = NextResponse.json({ authenticated: true });
-    setSecureSessionCookie(res, ADMIN_COOKIE_NAME, signToken({ role: 'admin' }));
+    setSecureSessionCookie(res, ADMIN_COOKIE_NAME, await signToken({ role: 'admin' }));
     return res;
   }
 
@@ -95,7 +95,7 @@ export async function POST(req: NextRequest) {
     }
 
     const res = NextResponse.json({ authenticated: true });
-    setSecureSessionCookie(res, ADMIN_COOKIE_NAME, signToken({ role: 'admin' }));
+    setSecureSessionCookie(res, ADMIN_COOKIE_NAME, await signToken({ role: 'admin' }));
     return res;
   }
 
