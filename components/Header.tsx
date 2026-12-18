@@ -8,6 +8,7 @@ import {
   Bell,
   ChevronDown,
   ChevronRight,
+  Compass,
   Globe,
   Heart,
   Home,
@@ -20,7 +21,6 @@ import {
   Search,
   ShieldCheck,
   ShoppingBag,
-  Sparkles,
   User,
   X,
 } from 'lucide-react';
@@ -64,7 +64,7 @@ export function Header() {
     setSearchOpen,
   } = useStore();
 
-  const { notifications, unreadCount, wsConnected, demand, markNotificationsRead } = useRealtime();
+  const { notifications, unreadCount, realtimeLive, demand, markNotificationsRead } = useRealtime();
 
   const t = getT(locale);
   const [megaMenuOpen, setMegaMenuOpen] = useState(false);
@@ -223,10 +223,10 @@ export function Header() {
                       <span
                         className={cn(
                           'h-2 w-2 rounded-full',
-                          wsConnected ? 'bg-[#10B981]' : 'bg-amber-400'
+                          realtimeLive ? 'bg-[#10B981]' : 'bg-amber-400'
                         )}
                       />
-                      <span>{wsConnected ? 'WebSocket actif' : 'Sync'}</span>
+                      <span>{realtimeLive ? 'Temps réel' : 'Sync'}</span>
                     </span>
                   </div>
 
@@ -373,7 +373,7 @@ export function Header() {
                       </p>
                       <p className="flex items-center justify-between">
                         <span className="flex items-center gap-1.5 text-neutral-500">
-                          <Sparkles className="h-3.5 w-3.5" />
+                          <Compass className="h-3.5 w-3.5" />
                           <span>Signe</span>
                         </span>
                         <span className="font-semibold text-[#0A0A0A]">

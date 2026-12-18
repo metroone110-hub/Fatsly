@@ -20,6 +20,7 @@ import {
   Search,
   Target,
   Timer,
+  Truck,
   Users,
 } from 'lucide-react';
 import {
@@ -40,15 +41,28 @@ export interface SelectedDeliveryLocation {
   coordinates: ShippingCoordinates;
 }
 
+export interface TrackingMapData {
+  trackingCode: string;
+  adminValidated: boolean;
+  status: string;
+  clientCoords?: { lat: number; lng: number } | null;
+  courierCoords?: { lat: number; lng: number } | null;
+  etaMinutes?: number;
+  city?: string;
+  commune?: string;
+}
+
 interface RadarGpsMapProps {
-  mode: 'showroom' | 'checkout';
+  mode: 'showroom' | 'checkout' | 'tracking';
   locale?: 'fr' | 'en';
   selectedCoordinates?: ShippingCoordinates;
   onSelectLocation?: (loc: SelectedDeliveryLocation) => void;
+  trackingData?: TrackingMapData;
   heightClassName?: string;
 }
 
-const ABIDJAN_STUDIO = { lat: 5.3578, lng: -3.9631 };
+// Neutral city overview center used only before the user's real GPS position is obtained
+const DEFAULT_CITY_OVERVIEW = { lat: 5.3484, lng: -4.0083 };
 
 function haversineDistanceMeters(
   a: { lat: number; lng: number },
@@ -137,7 +151,7 @@ function usePlaceAutocomplete(inputString: string, enabled: boolean) {
         input: trimmed,
         sessionToken: sessionTokenRef.current,
         locationBias: {
-          center: ABIDJAN_STUDIO,
+          center: DEFAULT_CITY_OVERVIEW,
           radius: 45000,
         },
       })
@@ -220,7 +234,6 @@ function RadarCircleOverlay({
       circle.setMap(null);
       circleRef.current = null;
     };
-    // Center & radius updated smoothly via dedicated effect below
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [map, mapsLib]);
 
@@ -235,31 +248,85 @@ function RadarCircleOverlay({
   return null;
 }
 
+function TrackingRouteLine({
+  from,
+  to,
+}: {
+  from: { lat: number; lng: number } | null;
+  to: { lat: number; lng: number } | null;
+}) {
+  const map = useMap();
+  const mapsLib = useMapsLibrary('maps');
+  const lineRef = useRef<google.maps.Polyline | null>(null);
+
+  useEffect(() => {
+    if (!map || !mapsLib) return;
+    if (lineRef.current) {
+      lineRef.current.setMap(null);
+      lineRef.current = null;
+    }
+    if (!from || !to) return;
+
+    const line = new mapsLib.Polyline({
+      path: [from, to],
+      geodesic: true,
+      strokeColor: '#F97316',
+      strokeOpacity: 0.9,
+      strokeWeight: 3,
+      map,
+    });
+    lineRef.current = line;
+
+    return () => {
+      line.setMap(null);
+      lineRef.current = null;
+    };
+  }, [map, mapsLib, from, to]);
+
+  return null;
+}
+
 function RadarGpsMapInner({
   mode,
   locale = 'fr',
   selectedCoordinates,
   onSelectLocation,
+  trackingData,
   heightClassName,
 }: RadarGpsMapProps) {
-  const { demand, wsConnected, sendDemandPing } = useRealtime();
+  const { demand, realtimeLive, sendDemandPing } = useRealtime();
   const apiStatus = useApiLoadingStatus();
   const mapLoadFailed =
     apiStatus === APILoadingStatus.FAILED || apiStatus === APILoadingStatus.AUTH_FAILURE;
 
-  const initialPos = selectedCoordinates
-    ? { lat: selectedCoordinates.lat, lng: selectedCoordinates.lng }
-    : ABIDJAN_STUDIO;
+  const initialTarget =
+    mode === 'tracking'
+      ? trackingData?.adminValidated && trackingData?.courierCoords
+        ? trackingData.courierCoords
+        : trackingData?.clientCoords || DEFAULT_CITY_OVERVIEW
+      : selectedCoordinates
+        ? { lat: selectedCoordinates.lat, lng: selectedCoordinates.lng }
+        : DEFAULT_CITY_OVERVIEW;
 
-  const [pinPos, setPinPos] = useState<{ lat: number; lng: number }>(initialPos);
-  const [cameraCenter, setCameraCenter] = useState<{ lat: number; lng: number }>(initialPos);
-  const [zoom, setZoom] = useState(mode === 'showroom' ? 17 : 16);
+  const hasExactInitial = Boolean(
+    selectedCoordinates ||
+      (mode === 'tracking' && (trackingData?.clientCoords || trackingData?.courierCoords))
+  );
+
+  const [pinPos, setPinPos] = useState<{ lat: number; lng: number } | null>(
+    hasExactInitial ? initialTarget : null
+  );
+  const [cameraCenter, setCameraCenter] = useState<{ lat: number; lng: number }>(initialTarget);
+  const [zoom, setZoom] = useState(hasExactInitial ? 16 : 12);
   const [mapType, setMapType] = useState<'hybrid' | 'roadmap'>('hybrid');
   const [showRadius, setShowRadius] = useState(true);
   const [userPos, setUserPos] = useState<{ lat: number; lng: number } | null>(null);
+  const [gpsStatus, setGpsStatus] = useState<'idle' | 'locating' | 'locked' | 'denied'>('idle');
   const [resolvedAddress, setResolvedAddress] = useState<string>(
     selectedCoordinates?.formattedAddress ||
-      (mode === 'showroom' ? 'Cocody Riviera · Abidjan' : 'Pointer votre adresse sur la carte')
+      (mode === 'tracking'
+        ? trackingData?.commune || trackingData?.city || 'Position de livraison'
+        : 'En attente de votre position GPS')
   );
   const [query, setQuery] = useState('');
   const [resolving, setResolving] = useState(false);
@@ -274,13 +341,8 @@ function RadarGpsMapInner({
     mode === 'checkout'
   );
 
-  const radiusMeters = mode === 'showroom' ? 140 : 180;
-  const distanceMeters = userPos ? haversineDistanceMeters(userPos, pinPos) : null;
-  const distanceLabel = formatDistance(distanceMeters);
-
   const reverseGeocodeCoords = useCallback(
-    async (lat: number, lng: number) => {
-      if (mode !== 'checkout') return;
+    async (lat: number, lng: number, notifyCheckout: boolean) => {
       setResolving(true);
       try {
         const res = await fetch('/api/maps/geocode', {
@@ -291,7 +353,6 @@ function RadarGpsMapInner({
 
         if (res.status === 429) {
           reportGmpQuotaExceeded();
-          toast.error('Limite de requêtes Google Maps atteinte.');
           return;
         }
 
@@ -307,44 +368,99 @@ function RadarGpsMapInner({
           } | null;
         };
 
-        if (data.status === 'RESOURCE_EXHAUSTED' || data.status === 'OVER_QUERY_LIMIT') {
-          reportGmpQuotaExceeded();
-          return;
-        }
-
         const r = data.result;
         const label = r?.formattedAddress || `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
         setResolvedAddress(label);
 
-        onSelectRef.current?.({
-          street: r?.street || label,
-          commune: r?.commune || '',
-          city: r?.city || 'Abidjan',
-          country: r?.country || 'Côte d’Ivoire',
-          coordinates: {
-            lat,
-            lng,
-            placeId: r?.placeId,
-            formattedAddress: r?.formattedAddress,
-          },
-        });
-        toast.success(`Point GPS sélectionné : ${label}`);
+        if (notifyCheckout) {
+          onSelectRef.current?.({
+            street: r?.street || label,
+            commune: r?.commune || '',
+            city: r?.city || 'Abidjan',
+            country: r?.country || 'Côte d’Ivoire',
+            coordinates: {
+              lat,
+              lng,
+              placeId: r?.placeId,
+              formattedAddress: r?.formattedAddress,
+            },
+          });
+          toast.success(`Position GPS enregistrée : ${label}`);
+        }
       } catch {
-        const fallback = `Point GPS (${lat.toFixed(5)}, ${lng.toFixed(5)})`;
+        const fallback = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
         setResolvedAddress(fallback);
-        onSelectRef.current?.({
-          street: fallback,
-          commune: '',
-          city: 'Abidjan',
-          country: 'Côte d’Ivoire',
-          coordinates: { lat, lng },
-        });
+        if (notifyCheckout) {
+          onSelectRef.current?.({
+            street: fallback,
+            commune: '',
+            city: 'Abidjan',
+            country: 'Côte d’Ivoire',
+            coordinates: { lat, lng },
+          });
+        }
       } finally {
         setResolving(false);
       }
     },
-    [locale, mode]
+    [locale]
   );
+
+  // Automatically locate the client's real GPS position (never fake Cocody!)
+  const requestClientLocation = useCallback(
+    (showToast: boolean) => {
+      if (typeof navigator === 'undefined' || !navigator.geolocation) {
+        setGpsStatus('denied');
+        if (showToast) toast.error('Géolocalisation indisponible sur cet appareil.');
+        return;
+      }
+      setGpsStatus('locating');
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const next = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+          setUserPos(next);
+          setGpsStatus('locked');
+          if (mode === 'showroom') {
+            setPinPos(next);
+            setCameraCenter(next);
+            setZoom(16);
+            void reverseGeocodeCoords(next.lat, next.lng, false);
+            if (showToast) toast.success('Votre position GPS est affichée sur le radar.');
+          } else if (mode === 'checkout') {
+            setPinPos(next);
+            setCameraCenter(next);
+            setZoom(17);
+            void reverseGeocodeCoords(next.lat, next.lng, true);
+          } else {
+            if (!trackingData?.adminValidated || !trackingData?.courierCoords) {
+              setCameraCenter(next);
+              setZoom(16);
+            }
+            if (showToast) toast.success('Votre position actuelle est affichée.');
+          }
+        },
+        () => {
+          setGpsStatus('denied');
+          if (showToast) toast.error('Autorisez le GPS dans votre navigateur pour vous localiser.');
+        },
+        { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 }
+      );
+    },
+    [mode, reverseGeocodeCoords, trackingData?.adminValidated, trackingData?.courierCoords]
+  );
+
+  useEffect(() => {
+    if (selectedCoordinates) return;
+    if (mode === 'tracking' && trackingData?.adminValidated && trackingData?.courierCoords) {
+      return;
+    }
+    const id = window.setTimeout(() => {
+      requestClientLocation(false);
+    }, 0);
+    return () => window.clearTimeout(id);
+    // Run once on mount per mode
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode]);
 
   const handleSuggestionPick = async (suggestion: google.maps.places.AutocompleteSuggestion) => {
     if (!placesLib || !suggestion.placePrediction) return;
@@ -390,45 +506,28 @@ function RadarGpsMapInner({
     const ll = ev.detail.latLng;
     if (!ll) return;
     setPinPos({ lat: ll.lat, lng: ll.lng });
-    void reverseGeocodeCoords(ll.lat, ll.lng);
-  };
-
-  const handleLocateMe = () => {
-    if (!navigator.geolocation) {
-      toast.error('Géolocalisation indisponible sur cet appareil.');
-      return;
-    }
-    setResolving(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const next = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-        setUserPos(next);
-        if (mode === 'checkout') {
-          setPinPos(next);
-          setCameraCenter(next);
-          setZoom(17);
-          void reverseGeocodeCoords(next.lat, next.lng);
-        } else {
-          setCameraCenter(next);
-          setZoom(16);
-          setResolving(false);
-          const dist = formatDistance(haversineDistanceMeters(next, pinPos));
-          toast.success(`Position GPS détectée (${dist} du Studio FATSLY).`);
-        }
-      },
-      () => {
-        setResolving(false);
-        toast.error('Autorisation GPS refusée ou signal faible.');
-      },
-      { enableHighAccuracy: true, timeout: 8000 }
-    );
+    void reverseGeocodeCoords(ll.lat, ll.lng, true);
   };
 
   const handleDemandPing = async () => {
-    const label = mode === 'checkout' ? resolvedAddress : 'Showroom Abidjan';
-    await sendDemandPing(label, pinPos.lat, pinPos.lng);
-    toast.success('Demande transmise en temps réel via WebSocket.');
+    await sendDemandPing(resolvedAddress, (userPos || cameraCenter).lat, (userPos || cameraCenter).lng);
+    toast.success('Demande transmise en temps réel.');
   };
+
+  const trackingClientPos = trackingData?.clientCoords || userPos || null;
+  const trackingCourierPos =
+    mode === 'tracking' && trackingData?.adminValidated ? trackingData.courierCoords || null : null;
+  const trackingDistance =
+    trackingClientPos && trackingCourierPos
+      ? formatDistance(haversineDistanceMeters(trackingCourierPos, trackingClientPos))
+      : '';
+
+  const activeCircleCenter =
+    mode === 'tracking'
+      ? trackingCourierPos || trackingClientPos
+      : pinPos || userPos;
+
+  const radiusMeters = mode === 'checkout' ? 160 : 140;
 
   return (
     <div
@@ -437,7 +536,6 @@ function RadarGpsMapInner({
         heightClassName || (mode === 'showroom' ? 'h-[500px] sm:h-[560px]' : 'h-[470px] sm:h-[520px]')
       )}
     >
-      {/* Full-bleed Google Maps Satellite Hybrid Layer */}
       <GoogleMap
         mapId="DEMO_MAP_ID"
         mapTypeId={mapType}
@@ -453,34 +551,64 @@ function RadarGpsMapInner({
         internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
         style={{ width: '100%', height: '100%' }}
       >
-        <RadarCircleOverlay center={pinPos} radiusMeters={radiusMeters} visible={showRadius} />
+        {activeCircleCenter && (
+          <RadarCircleOverlay
+            center={activeCircleCenter}
+            radiusMeters={radiusMeters}
+            visible={showRadius}
+          />
+        )}
 
-        {/* Orange Target Pin Marker */}
-        <AdvancedMarker
-          position={pinPos}
-          draggable={mode === 'checkout'}
-          onDragEnd={(ev) => {
-            if (mode !== 'checkout') return;
-            const lat = ev.latLng?.lat();
-            const lng = ev.latLng?.lng();
-            if (typeof lat === 'number' && typeof lng === 'number') {
-              setPinPos({ lat, lng });
-              void reverseGeocodeCoords(lat, lng);
-            }
-          }}
-          title={mode === 'showroom' ? 'FATSLY Studio Abidjan' : 'Point de livraison'}
-        >
-          <div className="relative flex flex-col items-center cursor-pointer">
-            <div className="h-9 w-9 rounded-full bg-[#F97316] border-2 border-white shadow-lg flex items-center justify-center">
-              <div className="h-3 w-3 rounded-full bg-white" />
+        {mode === 'tracking' && trackingCourierPos && trackingClientPos && (
+          <TrackingRouteLine from={trackingCourierPos} to={trackingClientPos} />
+        )}
+
+        {/* Delivery Destination / Client Pin */}
+        {mode === 'checkout' && pinPos && (
+          <AdvancedMarker
+            position={pinPos}
+            draggable
+            onDragEnd={(ev) => {
+              const lat = ev.latLng?.lat();
+              const lng = ev.latLng?.lng();
+              if (typeof lat === 'number' && typeof lng === 'number') {
+                setPinPos({ lat, lng });
+                void reverseGeocodeCoords(lat, lng, true);
+              }
+            }}
+            title="Point de livraison"
+          >
+            <div className="relative flex flex-col items-center cursor-pointer">
+              <div className="h-9 w-9 rounded-full bg-[#F97316] border-2 border-white shadow-lg flex items-center justify-center">
+                <div className="h-3 w-3 rounded-full bg-white" />
+              </div>
+              <div className="w-0 h-0 border-l-[6px] border-r-[6px] border-t-[9px] border-l-transparent border-r-transparent border-t-[#F97316] -mt-1" />
             </div>
-            <div className="w-0 h-0 border-l-[6px] border-r-[6px] border-t-[9px] border-l-transparent border-r-transparent border-t-[#F97316] -mt-1" />
-          </div>
-        </AdvancedMarker>
+          </AdvancedMarker>
+        )}
 
-        {/* Blue User Position Marker */}
-        {userPos && (
-          <AdvancedMarker position={userPos} title="Vous">
+        {/* Courier / Parcel Live Marker (only shown after admin validation) */}
+        {mode === 'tracking' && trackingCourierPos && (
+          <AdvancedMarker position={trackingCourierPos} title="Colis / Livreur FATSLY">
+            <div className="relative flex flex-col items-center">
+              <div className="h-10 w-10 rounded-full bg-[#F97316] border-2 border-white shadow-xl flex items-center justify-center text-white">
+                <Truck className="h-5 w-5" />
+              </div>
+              <div className="w-0 h-0 border-l-[6px] border-r-[6px] border-t-[9px] border-l-transparent border-r-transparent border-t-[#F97316] -mt-1" />
+            </div>
+          </AdvancedMarker>
+        )}
+
+        {/* Client Destination Pin on Tracking Map */}
+        {mode === 'tracking' && trackingClientPos && (
+          <AdvancedMarker position={trackingClientPos} title="Votre position de livraison">
+            <div className="h-4 w-4 rounded-full bg-[#3B82F6] border-2 border-white ring-4 ring-[#3B82F6]/40 shadow-lg" />
+          </AdvancedMarker>
+        )}
+
+        {/* Blue Real-Time User Position Marker (showroom / checkout) */}
+        {mode !== 'tracking' && userPos && (
+          <AdvancedMarker position={userPos} title="Votre position GPS">
             <div className="h-4 w-4 rounded-full bg-[#3B82F6] border-2 border-white ring-4 ring-[#3B82F6]/40 shadow-lg" />
           </AdvancedMarker>
         )}
@@ -500,33 +628,47 @@ function RadarGpsMapInner({
       )}
 
       {/* Top-Left Floating Glassmorphism Status Card */}
-      <div className="absolute top-3 left-3 right-16 sm:right-auto sm:max-w-[310px] z-20 space-y-2">
-        <div className="bg-neutral-950/65 backdrop-blur-md text-white rounded-2xl px-4 py-2.5 border border-white/15 shadow-xl">
+      <div className="absolute top-3 left-3 right-16 sm:right-auto sm:max-w-[330px] z-20 space-y-2">
+        <div className="bg-neutral-950/70 backdrop-blur-md text-white rounded-2xl px-4 py-2.5 border border-white/15 shadow-xl">
           <p className="text-sm font-extrabold tracking-tight truncate">
-            {mode === 'showroom' ? 'FATSLY Studio · Cocody Riviera' : 'Livraison GPS · FATSLY'}
+            {mode === 'tracking'
+              ? `Colis ${trackingData?.trackingCode || ''}`
+              : mode === 'checkout'
+                ? 'Votre adresse de livraison'
+                : 'Votre position GPS'}
           </p>
           <div className="flex items-center gap-2 text-xs mt-0.5 flex-wrap">
-            <span className="text-[#10B981] font-bold">Ouvert</span>
-            <span className="text-white/40">·</span>
-            <span className="text-[#10B981] font-semibold">
-              {demand.demandLevel === 'calme'
-                ? 'Fluide'
-                : demand.demandLevel === 'moderee'
-                  ? 'Actif'
-                  : 'Intense'}
-            </span>
-            {distanceLabel && (
+            {mode === 'tracking' ? (
+              trackingData?.adminValidated ? (
+                <span className="text-[#10B981] font-bold">Validé · Suivi actif</span>
+              ) : (
+                <span className="text-amber-400 font-bold">En attente de validation admin</span>
+              )
+            ) : gpsStatus === 'locked' ? (
+              <span className="text-[#10B981] font-bold">Position détectée</span>
+            ) : gpsStatus === 'locating' ? (
+              <span className="text-amber-400 font-semibold">Localisation en cours...</span>
+            ) : (
+              <span className="text-white/70 font-medium">GPS non activé</span>
+            )}
+            {trackingDistance && (
               <>
                 <span className="text-white/40">·</span>
-                <span className="text-white/75 tabular-nums">{distanceLabel}</span>
+                <span className="text-white/85 tabular-nums">{trackingDistance}</span>
               </>
             )}
           </div>
-          {mode === 'checkout' && (
-            <p className="text-[11px] text-white/70 truncate mt-1">
-              {resolving ? 'Géolocalisation en cours...' : resolvedAddress}
-            </p>
-          )}
+          <p className="text-[11px] text-white/70 truncate mt-1">
+            {resolving
+              ? 'Recherche de l’adresse...'
+              : mode === 'tracking'
+                ? trackingData?.adminValidated
+                  ? trackingData?.courierCoords
+                    ? `Livreur en route vers ${trackingData.commune || trackingData.city || 'votre zone'}`
+                    : 'Colis validé — position livreur en attente de départ'
+                  : 'Votre position s’affiche ici ; le livreur apparaîtra dès validation.'
+                : resolvedAddress}
+          </p>
         </div>
 
         {/* Places API (New) Search Bar in Checkout Mode */}
@@ -546,7 +688,7 @@ function RadarGpsMapInner({
             {(isLoading || suggestions.length > 0) && (
               <div className="mt-1.5 rounded-xl bg-neutral-950/90 backdrop-blur-md border border-white/20 shadow-2xl max-h-48 overflow-y-auto text-white">
                 {isLoading && (
-                  <div className="px-3 py-2 text-xs text-white/65">Recherche Google Places...</div>
+                  <div className="px-3 py-2 text-xs text-white/65">Recherche...</div>
                 )}
                 {suggestions.map((sug) => {
                   const pred = sug.placePrediction;
@@ -574,12 +716,15 @@ function RadarGpsMapInner({
         <button
           type="button"
           onClick={() => {
-            setCameraCenter(pinPos);
-            setZoom(17);
-            void handleDemandPing();
+            if (activeCircleCenter) {
+              setCameraCenter(activeCircleCenter);
+              setZoom(16);
+            } else {
+              requestClientLocation(true);
+            }
           }}
-          title="Recentrer & actualiser la demande"
-          aria-label="Recentrer sur le radar"
+          title="Recentrer"
+          aria-label="Recentrer sur la carte"
           className="h-10 w-10 rounded-xl flex items-center justify-center text-[#F97316] hover:bg-white/10 transition-colors cursor-pointer"
         >
           <Target className="h-5 w-5" />
@@ -597,20 +742,22 @@ function RadarGpsMapInner({
 
         <button
           type="button"
-          onClick={handleLocateMe}
-          disabled={resolving}
+          onClick={() => requestClientLocation(true)}
+          disabled={resolving || gpsStatus === 'locating'}
           title="Ma position GPS"
           aria-label="Ma position GPS"
           className="h-10 w-10 rounded-xl flex items-center justify-center text-[#38BDF8] hover:bg-white/10 transition-colors cursor-pointer"
         >
-          <Crosshair className={cn('h-5 w-5', resolving && 'animate-pulse')} />
+          <Crosshair
+            className={cn('h-5 w-5', (resolving || gpsStatus === 'locating') && 'animate-pulse')}
+          />
         </button>
 
         <button
           type="button"
           onClick={() => setShowRadius((v) => !v)}
-          title="Zone radar"
-          aria-label="Afficher ou masquer le cercle radar"
+          title="Zone GPS"
+          aria-label="Afficher ou masquer le cercle GPS"
           className={cn(
             'h-10 w-10 rounded-xl flex items-center justify-center transition-colors cursor-pointer',
             showRadius ? 'text-[#10B981] bg-white/10' : 'text-white/75 hover:bg-white/10'
@@ -620,66 +767,100 @@ function RadarGpsMapInner({
         </button>
       </div>
 
-      {/* Bottom Glassmorphism Live Demand HUD Card (sits above Google bottom attribution strip) */}
+      {/* Bottom Glassmorphism Status HUD Card */}
       <div className="absolute bottom-8 left-3 right-3 sm:left-4 sm:right-4 z-20 bg-neutral-950/70 backdrop-blur-md text-white rounded-3xl px-4 py-3.5 border border-white/15 shadow-2xl">
         <div className="w-10 h-1 rounded-full bg-white/35 mx-auto mb-3" />
 
-        <div className="grid grid-cols-3 gap-2 text-center">
-          <div className="space-y-0.5">
-            <p className="text-[11px] font-medium text-white/75 flex items-center justify-center gap-1">
-              <Users className="h-3.5 w-3.5 text-[#F97316]" />
-              <span>En file</span>
-            </p>
-            <p className="text-xl sm:text-2xl font-extrabold tabular-nums">
-              {demand.pendingCount + demand.activeRequests}
-            </p>
+        {mode === 'tracking' && trackingData ? (
+          <div className="grid grid-cols-3 gap-2 text-center">
+            <div className="space-y-0.5">
+              <p className="text-[11px] font-medium text-white/75">Validation</p>
+              <p className="text-sm sm:text-base font-extrabold">
+                {trackingData.adminValidated ? 'Validé' : 'En attente'}
+              </p>
+            </div>
+            <div className="space-y-0.5 border-x border-white/15 px-1">
+              <p className="text-[11px] font-medium text-white/75">ETA</p>
+              <p className="text-sm sm:text-base font-extrabold tabular-nums">
+                {trackingData.adminValidated && trackingData.etaMinutes
+                  ? `${trackingData.etaMinutes} min`
+                  : '—'}
+              </p>
+            </div>
+            <div className="space-y-0.5">
+              <p className="text-[11px] font-medium text-white/75">Distance</p>
+              <p className="text-sm sm:text-base font-extrabold tabular-nums">
+                {trackingDistance || '—'}
+              </p>
+            </div>
           </div>
+        ) : (
+          <div className="grid grid-cols-3 gap-2 text-center">
+            <div className="space-y-0.5">
+              <p className="text-[11px] font-medium text-white/75 flex items-center justify-center gap-1">
+                <Users className="h-3.5 w-3.5 text-[#F97316]" />
+                <span>En file</span>
+              </p>
+              <p className="text-xl sm:text-2xl font-extrabold tabular-nums">
+                {demand.pendingCount + demand.activeRequests}
+              </p>
+            </div>
 
-          <div className="space-y-0.5 border-x border-white/15 px-1">
-            <p className="text-[11px] font-medium text-white/75 flex items-center justify-center gap-1">
-              <Timer className="h-3.5 w-3.5 text-[#F59E0B]" />
-              <span>Attente</span>
-            </p>
-            <p className="text-xl sm:text-2xl font-extrabold tabular-nums">
-              {demand.estimatedWaitMin} min
-            </p>
-          </div>
+            <div className="space-y-0.5 border-x border-white/15 px-1">
+              <p className="text-[11px] font-medium text-white/75 flex items-center justify-center gap-1">
+                <Timer className="h-3.5 w-3.5 text-[#F59E0B]" />
+                <span>Attente</span>
+              </p>
+              <p className="text-xl sm:text-2xl font-extrabold tabular-nums">
+                {demand.estimatedWaitMin} min
+              </p>
+            </div>
 
-          <div className="space-y-0.5">
-            <p className="text-[11px] font-medium text-white/75 flex items-center justify-center gap-1">
-              <Radio className="h-3.5 w-3.5 text-[#F97316]" />
-              <span>Demande</span>
-            </p>
-            <p className="text-xl sm:text-2xl font-extrabold">{demand.demandLabel}</p>
+            <div className="space-y-0.5">
+              <p className="text-[11px] font-medium text-white/75 flex items-center justify-center gap-1">
+                <Radio className="h-3.5 w-3.5 text-[#F97316]" />
+                <span>Demande</span>
+              </p>
+              <p className="text-xl sm:text-2xl font-extrabold">{demand.demandLabel}</p>
+            </div>
           </div>
-        </div>
+        )}
 
         <div className="pt-2.5 mt-2.5 border-t border-white/15 flex flex-wrap items-center justify-between gap-2 text-[11px]">
           <div className="flex items-center gap-3.5">
-            <span className="inline-flex items-center gap-1.5 text-white/85">
-              <span className="h-2 w-2 rounded-full bg-[#F97316]" />
-              <span>Zone ({radiusMeters} m)</span>
-            </span>
-            <span className="inline-flex items-center gap-1.5 text-white/85">
-              <span className="h-2 w-2 rounded-full bg-[#3B82F6]" />
-              <span>Vous{distanceLabel ? ` (${distanceLabel})` : ''}</span>
-            </span>
+            {mode === 'tracking' ? (
+              <>
+                <span className="inline-flex items-center gap-1.5 text-white/85">
+                  <span className="h-2 w-2 rounded-full bg-[#3B82F6]" />
+                  <span>Client</span>
+                </span>
+                {trackingData?.adminValidated && (
+                  <span className="inline-flex items-center gap-1.5 text-white/85">
+                    <span className="h-2 w-2 rounded-full bg-[#F97316]" />
+                    <span>Livreur</span>
+                  </span>
+                )}
+              </>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 text-white/85">
+                <span className="h-2 w-2 rounded-full bg-[#3B82F6]" />
+                <span>Votre position GPS</span>
+              </span>
+            )}
           </div>
 
           <button
             type="button"
-            onClick={() => void handleDemandPing()}
+            onClick={() => (mode === 'tracking' ? requestClientLocation(true) : void handleDemandPing())}
             className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-white/85 hover:text-white cursor-pointer"
           >
             <span
               className={cn(
                 'h-2 w-2 rounded-full',
-                wsConnected ? 'bg-[#10B981]' : 'bg-amber-400'
+                realtimeLive ? 'bg-[#10B981]' : 'bg-amber-400'
               )}
             />
-            <span>
-              {wsConnected ? 'WebSocket Live' : 'Sync Live'} · {demand.onlineClients} connecté(s)
-            </span>
+            <span>{realtimeLive ? 'Temps réel actif' : 'Connexion...'}</span>
           </button>
         </div>
       </div>
@@ -710,7 +891,7 @@ export function RadarGpsMap(props: RadarGpsMapProps) {
           Radar GPS Google Maps non actif
         </p>
         <p className="text-white/70">
-          Clé Google Maps Platform requise pour afficher l’imagerie satellite et la géolocalisation.
+          Clé Google Maps Platform requise pour afficher la carte et la géolocalisation.
         </p>
       </div>
     );

@@ -105,9 +105,6 @@ export function Footer() {
             <Link href="/cgv" className="hover:text-white">
               Conditions de vente
             </Link>
-            <Link href="/confidentialite" className="hover:text-white">
-              Confidentialité
-            </Link>
             <span>© {new Date().getFullYear()} FATSLY. {t.footer.rights}</span>
           </div>
         </div>

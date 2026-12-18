@@ -110,8 +110,66 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidShipmentTracking(data, trackingCode) {
+      return data.keys().hasAll(['trackingCode', 'orderId', 'ownerId', 'status', 'adminValidated', 'city', 'totalFcfa', 'itemCount', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['trackingCode', 'orderId', 'ownerId', 'status', 'adminValidated', 'city', 'commune', 'totalFcfa', 'itemCount', 'clientLat', 'clientLng', 'courierLat', 'courierLng', 'etaMinutes', 'statusNote', 'createdAt', 'updatedAt'])
+        && data.trackingCode is string && data.trackingCode.size() >= 4 && data.trackingCode.size() <= 64 && data.trackingCode == trackingCode
+        && data.orderId is string && data.orderId.size() >= 4 && data.orderId.size() <= 64 && isValidId(data.orderId)
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && isValidId(data.ownerId)
+        && data.status in ['en_attente', 'payee', 'expediee', 'livree', 'annulee']
+        && data.adminValidated is bool
+        && data.city is string && data.city.size() >= 1 && data.city.size() <= 80
+        && (!('commune' in data) || (data.commune is string && data.commune.size() <= 80))
+        && data.totalFcfa is number && data.totalFcfa >= 0 && data.totalFcfa <= 50000000
+        && data.itemCount is number && data.itemCount >= 1 && data.itemCount <= 200
+        && (!('clientLat' in data) || (data.clientLat is number && data.clientLat >= -90 && data.clientLat <= 90))
+        && (!('clientLng' in data) || (data.clientLng is number && data.clientLng >= -180 && data.clientLng <= 180))
+        && (!('courierLat' in data) || (data.courierLat is number && data.courierLat >= -90 && data.courierLat <= 90))
+        && (!('courierLng' in data) || (data.courierLng is number && data.courierLng >= -180 && data.courierLng <= 180))
+        && (!('etaMinutes' in data) || (data.etaMinutes is number && data.etaMinutes >= 0 && data.etaMinutes <= 10080))
+        && (!('statusNote' in data) || (data.statusNote is string && data.statusNote.size() <= 200))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserNotification(data, userId) {
+      return data.keys().hasAll(['ownerId', 'type', 'message', 'read', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'type', 'message', 'trackingCode', 'orderId', 'read', 'createdAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId == userId
+        && data.type in ['order_created', 'order_validated', 'order_status', 'account_synced']
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 240
+        && (!('trackingCode' in data) || (data.trackingCode is string && data.trackingCode.size() <= 64))
+        && (!('orderId' in data) || (data.orderId is string && data.orderId.size() <= 64))
+        && data.read is bool
+        && data.createdAt is timestamp;
+    }
+
     match /test/connection {
       allow get: if true;
+    }
+
+    match /shipments/{trackingCode} {
+      allow get: if isValidId(trackingCode);
+      allow list: if isAdmin();
+      allow create: if isValidId(trackingCode)
+        && isVerifiedUser()
+        && isValidShipmentTracking(incoming(), trackingCode)
+        && (
+          (incoming().ownerId == request.auth.uid && incoming().adminValidated == false && incoming().status in ['en_attente', 'payee']) ||
+          isAdmin()
+        )
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(trackingCode)
+        && isAdmin()
+        && isValidShipmentTracking(incoming(), trackingCode)
+        && incoming().trackingCode == existing().trackingCode
+        && incoming().orderId == existing().orderId
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminValidated', 'courierLat', 'courierLng', 'etaMinutes', 'statusNote', 'updatedAt']);
+      allow delete: if isValidId(trackingCode) && isAdmin();
     }
 
     match /users/{userId} {
@@ -210,6 +268,29 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
         allow delete: if isValidId(userId) && isValidId(orderId) && (isOwner(userId) || isAdmin());
+      }
+
+      match /notifications/{notificationId} {
+        allow get: if isValidId(userId) && isValidId(notificationId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin()) && resource.data.ownerId == userId;
+        allow create: if isValidId(userId)
+          && isValidId(notificationId)
+          && isVerifiedUser()
+          && (isOwner(userId) || isAdmin())
+          && isValidUserNotification(incoming(), userId)
+          && incoming().read == false
+          && incoming().createdAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(notificationId)
+          && isVerifiedUser()
+          && (isOwner(userId) || isAdmin())
+          && isValidUserNotification(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().type == existing().type
+          && incoming().message == existing().message
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+        allow delete: if isValidId(userId) && isValidId(notificationId) && (isOwner(userId) || isAdmin());
       }
     }
   }

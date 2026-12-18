@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import Link from 'next/link';
 import { Button } from './ui/button';
 
 export function CookieBanner() {
@@ -34,11 +33,7 @@ export function CookieBanner() {
     >
       <p className="text-xs text-neutral-700 leading-relaxed mb-3">
         Nous utilisons des cookies essentiels pour mémoriser votre panier et vos préférences
-        (langue, devise).{' '}
-        <Link href="/confidentialite" className="underline font-semibold text-[#0A0A0A]">
-          En savoir plus
-        </Link>
-        .
+        (langue, devise).
       </p>
       <div className="flex items-center justify-end gap-2">
         <Button variant="subtle" size="sm" onClick={() => handleChoice('essential')}>

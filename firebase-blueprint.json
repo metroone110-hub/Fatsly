@@ -258,6 +258,119 @@
         }
       },
       "required": ["ownerId", "orderId", "trackingCode", "customerEmail", "status", "totalFcfa", "itemCount", "city", "createdAt", "updatedAt"]
+    },
+    "ShipmentTracking": {
+      "title": "ShipmentTracking",
+      "description": "Real-time non-PII parcel tracking document indexed by unique trackingCode for live GPS tracking and admin validation.",
+      "type": "object",
+      "properties": {
+        "trackingCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "orderId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["en_attente", "payee", "expediee", "livree", "annulee"]
+        },
+        "adminValidated": {
+          "type": "boolean"
+        },
+        "city": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "commune": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "totalFcfa": {
+          "type": "number"
+        },
+        "itemCount": {
+          "type": "number"
+        },
+        "clientLat": {
+          "type": "number"
+        },
+        "clientLng": {
+          "type": "number"
+        },
+        "courierLat": {
+          "type": "number"
+        },
+        "courierLng": {
+          "type": "number"
+        },
+        "etaMinutes": {
+          "type": "number"
+        },
+        "statusNote": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["trackingCode", "orderId", "ownerId", "status", "adminValidated", "city", "totalFcfa", "itemCount", "createdAt", "updatedAt"]
+    },
+    "UserNotification": {
+      "title": "UserNotification",
+      "description": "Private real-time notification strictly scoped to a single customer account.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["order_created", "order_validated", "order_status", "account_synced"]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "trackingCode": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "orderId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "read": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "type", "message", "read", "createdAt"]
     }
   },
   "firestore": {
@@ -280,6 +393,14 @@
     "/users/{userId}/orders/{orderId}": {
       "schema": { "$ref": "#/entities/UserOrderSummary" },
       "description": "Private subcollection of customer order summaries synced for real-time visibility on the owning account."
+    },
+    "/users/{userId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/UserNotification" },
+      "description": "Private per-account real-time notifications subcollection."
+    },
+    "/shipments/{trackingCode}": {
+      "schema": { "$ref": "#/entities/ShipmentTracking" },
+      "description": "Non-PII parcel tracking document readable by exact trackingCode get only; listing and validation restricted to verified admins."
     }
   }
 }

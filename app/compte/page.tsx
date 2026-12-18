@@ -5,6 +5,7 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 import {
+  Compass,
   KeyRound,
   LogOut,
   Mail,
@@ -13,16 +14,18 @@ import {
   Phone,
   Plus,
   ShieldCheck,
-  Sparkles,
   Trash2,
   User,
 } from 'lucide-react';
 import { useStore } from '@/lib/store-context';
 import {
   addFirebaseUserAddress,
+  auth,
   deleteFirebaseUserAccount,
   deleteFirebaseUserAddress,
   firebaseLogOut,
+  FirebaseOrderSummary,
+  subscribeFirebaseOrders,
   updateFirebaseUserProfile,
 } from '@/lib/firebase';
 import { ZODIAC_SIGNS, getSignBySlug } from '@/lib/zodiac-data';
@@ -45,7 +48,8 @@ function CompteDashboard({
 }) {
   const router = useRouter();
   const { currency, favorites, products, toggleFavorite } = useStore();
-  const [orders, setOrders] = useState<Order[]>([]);
+  const [serverOrders, setServerOrders] = useState<Order[]>([]);
+  const [fbOrders, setFbOrders] = useState<FirebaseOrderSummary[]>([]);
 
   const [fullNameState, setFullName] = useState<string | null>(null);
   const [phoneState, setPhone] = useState<string | null>(null);
@@ -79,7 +83,7 @@ function CompteDashboard({
   const fetchOrders = useCallback(() => {
     fetch('/api/orders', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : { orders: [] }))
-      .then((d) => setOrders(d.orders || []))
+      .then((d) => setServerOrders(d.orders || []))
       .catch(() => {});
   }, []);
 
@@ -94,6 +98,53 @@ function CompteDashboard({
     window.addEventListener('fatsly-realtime-event', onRealtime);
     return () => window.removeEventListener('fatsly-realtime-event', onRealtime);
   }, [fetchOrders, user.id]);
+
+  // Real-time Firestore orders strictly scoped to the active verified Firebase account
+  useEffect(() => {
+    const fbUid = authProvider === 'firebase' && auth.currentUser?.emailVerified ? auth.currentUser.uid : '';
+    if (!fbUid) {
+      Promise.resolve().then(() => setFbOrders([]));
+      return;
+    }
+    const unsub = subscribeFirebaseOrders(fbUid, (rows) => {
+      setFbOrders(rows);
+    });
+    return () => unsub();
+  }, [authProvider, user.id]);
+
+  const orders = React.useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        id: string;
+        trackingCode: string;
+        status: string;
+        totalFcfa: number;
+        itemCount: number;
+      }
+    >();
+    for (const o of fbOrders) {
+      map.set(o.orderId, {
+        id: o.orderId,
+        trackingCode: o.trackingCode,
+        status: o.status,
+        totalFcfa: o.totalFcfa,
+        itemCount: o.itemCount,
+      });
+    }
+    for (const o of serverOrders) {
+      if (!map.has(o.id)) {
+        map.set(o.id, {
+          id: o.id,
+          trackingCode: o.trackingCode,
+          status: o.status,
+          totalFcfa: o.totalFcfa,
+          itemCount: o.items.length,
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [fbOrders, serverOrders]);
 
   const userSign = getSignBySlug(user.zodiacSign);
   const favProducts = products.filter((p) => favorites.includes(p.id));
@@ -417,7 +468,7 @@ function CompteDashboard({
 
         <div className="border border-neutral-200 bg-[#F7F7F7] p-4 space-y-1">
           <p className="text-[10px] font-bold uppercase tracking-widest text-neutral-500 flex items-center gap-1.5">
-            <Sparkles className="h-3.5 w-3.5" />
+            <Compass className="h-3.5 w-3.5" />
             <span>Identité Zodiaque</span>
           </p>
           <p className="text-sm font-bold">
@@ -629,7 +680,7 @@ function CompteDashboard({
                     {ord.id} · {ord.trackingCode}
                   </p>
                   <p className="font-bold text-sm mt-1">
-                    {ord.items.length} article(s) — Statut :{' '}
+                    {ord.itemCount} article(s) — Statut :{' '}
                     <span className="uppercase">{ord.status.replace('_', ' ')}</span>
                   </p>
                 </div>

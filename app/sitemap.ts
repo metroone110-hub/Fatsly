@@ -17,7 +17,6 @@ export default function sitemap(): MetadataRoute.Sitemap {
     '/suivi',
     '/mentions-legales',
     '/cgv',
-    '/confidentialite',
   ].map((route) => ({
     url: `${baseUrl}${route}`,
     lastModified: new Date(),

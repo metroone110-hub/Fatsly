@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowRight, KeyRound, LogOut, Mail, ShieldCheck, Sparkles, User } from 'lucide-react';
+import { ArrowRight, Compass, KeyRound, LogOut, Mail, ShieldCheck, User } from 'lucide-react';
 import { useStore } from '@/lib/store-context';
 import {
   firebaseLogOut,
@@ -134,7 +134,7 @@ export default function ConnexionPage() {
                 Signe Zodiaque
               </p>
               <p className="font-semibold mt-1 flex items-center gap-1.5">
-                <Sparkles className="h-3.5 w-3.5 text-[#E10600]" />
+                <Compass className="h-3.5 w-3.5 text-[#E10600]" />
                 <span>{sign ? `${sign.number} · ${sign.nameFr}` : 'Non défini'}</span>
               </p>
             </div>
@@ -195,7 +195,7 @@ export default function ConnexionPage() {
     };
 
     try {
-      profile = await syncFirebaseUserProfile(fbUser);
+      profile = await syncFirebaseUserProfile(fbUser, overrides);
     } catch {
       // Keep fallback if Firestore rules block or client is offline
     }
@@ -776,10 +776,6 @@ export default function ConnexionPage() {
                     J’accepte les{' '}
                     <Link href="/cgv" className="underline text-[#0A0A0A]">
                       conditions générales de vente
-                    </Link>{' '}
-                    et la{' '}
-                    <Link href="/confidentialite" className="underline text-[#0A0A0A]">
-                      politique de confidentialité
                     </Link>
                     .
                   </span>

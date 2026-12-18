@@ -1,7 +1,13 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Bell, Lock, LogOut, Plus, Shield, Tag, Trash2 } from 'lucide-react';
+import { Bell, CheckCircle2, Crosshair, Lock, LogOut, Plus, Shield, Tag, Trash2 } from 'lucide-react';
+import {
+  adminUpdateFirebaseShipment,
+  FirebaseShipment,
+  isFirebaseAdminUser,
+  subscribeAllFirebaseShipments,
+} from '@/lib/firebase';
 import { useRealtime } from '@/lib/realtime-client';
 import { useStore } from '@/lib/store-context';
 import { formatPrice } from '@/lib/i18n';
@@ -24,7 +30,7 @@ interface AdminStats {
 
 export default function AdminPage() {
   const { products, refreshProducts, currency } = useStore();
-  const { demand, wsConnected } = useRealtime();
+  const { demand, realtimeLive } = useRealtime();
   const [loading, setLoading] = useState(true);
   const [authenticated, setAuthenticated] = useState(false);
   const [needsSetup, setNeedsSetup] = useState(false);
@@ -32,6 +38,10 @@ export default function AdminPage() {
 
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [orders, setOrders] = useState<Order[]>([]);
+  const [fbShipments, setFbShipments] = useState<FirebaseShipment[]>([]);
+  const [isFbAdmin, setIsFbAdmin] = useState(false);
+  const [courierNotes, setCourierNotes] = useState<Record<string, string>>({});
+  const [courierEta, setCourierEta] = useState<Record<string, string>>({});
   const [promoCodes, setPromoCodes] = useState<PromoCode[]>([]);
   const [restockAlerts, setRestockAlerts] = useState<RestockAlert[]>([]);
   const [customers, setCustomers] = useState<UserProfile[]>([]);
@@ -96,6 +106,17 @@ export default function AdminPage() {
     window.addEventListener('fatsly-realtime-event', onRealtime);
     return () => window.removeEventListener('fatsly-realtime-event', onRealtime);
   }, [authenticated, loadAdmin]);
+
+  // Real-time Firebase shipments listener for verified admin (metroone110@gmail.com)
+  useEffect(() => {
+    const fbAdmin = isFirebaseAdminUser();
+    Promise.resolve().then(() => setIsFbAdmin(fbAdmin));
+    if (!fbAdmin) return;
+    const unsub = subscribeAllFirebaseShipments((rows) => {
+      setFbShipments(rows);
+    });
+    return () => unsub();
+  }, [authenticated]);
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -263,11 +284,55 @@ export default function AdminPage() {
     if (res.ok) setPromoCodes(data.promoCodes);
   };
 
+  const handleShipmentUpdate = async (
+    shipment: FirebaseShipment,
+    nextStatus: OrderStatus,
+    validated: boolean,
+    withMyGps = false
+  ) => {
+    let courierLat = shipment.courierLat;
+    let courierLng = shipment.courierLng;
+
+    const applyUpdate = async () => {
+      const etaVal = Number(courierEta[shipment.trackingCode]);
+      const ok = await adminUpdateFirebaseShipment(shipment, {
+        status: nextStatus,
+        adminValidated: validated,
+        courierLat,
+        courierLng,
+        etaMinutes: Number.isFinite(etaVal) && etaVal > 0 ? etaVal : shipment.etaMinutes,
+        statusNote: courierNotes[shipment.trackingCode] ?? shipment.statusNote,
+      });
+      if (ok) {
+        toast.success(`Colis ${shipment.trackingCode} mis à jour en temps réel.`);
+      } else {
+        toast.error('Impossible de mettre à jour ce colis sur Firebase.');
+      }
+    };
+
+    if (withMyGps && typeof navigator !== 'undefined' && navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          courierLat = pos.coords.latitude;
+          courierLng = pos.coords.longitude;
+          void applyUpdate();
+        },
+        () => {
+          toast.error('Autorisez le GPS pour partager la position livreur.');
+        },
+        { enableHighAccuracy: true, timeout: 8000 }
+      );
+      return;
+    }
+
+    await applyUpdate();
+  };
+
   if (loading) {
     return <div className="max-w-[1440px] mx-auto px-6 py-20 text-sm">Chargement...</div>;
   }
 
-  if (!authenticated) {
+  if (!authenticated && !isFbAdmin) {
     return (
       <div className="max-w-[460px] mx-auto px-5 py-20">
         <div className="border border-neutral-200 p-8 bg-white space-y-5">
@@ -321,10 +386,10 @@ export default function AdminPage() {
         <div className="flex flex-wrap items-center gap-3">
           <div className="px-3 py-1.5 bg-[#F7F7F7] border border-neutral-200 text-xs font-semibold flex items-center gap-2">
             <span
-              className={`h-2 w-2 rounded-full ${wsConnected ? 'bg-[#10B981]' : 'bg-amber-400'}`}
+              className={`h-2 w-2 rounded-full ${realtimeLive ? 'bg-[#10B981]' : 'bg-amber-400'}`}
             />
             <span>
-              {wsConnected ? 'WS Live' : 'Sync'} · {demand.onlineClients} connecté(s) · Demande {demand.demandLabel}
+              {realtimeLive ? 'Temps réel' : 'Sync'} · {demand.onlineClients} connecté(s) · Demande {demand.demandLabel}
             </span>
           </div>
           <Button variant="outline" onClick={handleLogout}>
@@ -375,7 +440,9 @@ export default function AdminPage() {
       <Tabs defaultValue="produits">
         <TabsList>
           <TabsTrigger value="produits">Produits & Disponibilité</TabsTrigger>
-          <TabsTrigger value="commandes">Commandes ({orders.length})</TabsTrigger>
+          <TabsTrigger value="commandes">
+            Colis & Commandes ({fbShipments.length + orders.length})
+          </TabsTrigger>
           <TabsTrigger value="alertes">Me prévenir ({restockAlerts.length})</TabsTrigger>
           <TabsTrigger value="promos">Codes Promo & Bannière</TabsTrigger>
           <TabsTrigger value="clients">Clients ({customers.length})</TabsTrigger>
@@ -518,8 +585,122 @@ export default function AdminPage() {
           </form>
         </TabsContent>
 
-        {/* Tab 2: Orders */}
-        <TabsContent value="commandes" className="space-y-3">
+        {/* Tab 2: Orders & Real-Time Firebase Parcel Validation */}
+        <TabsContent value="commandes" className="space-y-6">
+          {isFbAdmin && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between border-b border-neutral-200 pb-2">
+                <h3 className="font-display text-sm font-extrabold uppercase">
+                  Colis synchronisés en temps réel (Firebase · {fbShipments.length})
+                </h3>
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#10B981]">
+                  <span className="h-2 w-2 rounded-full bg-[#10B981]" />
+                  <span>Temps réel</span>
+                </span>
+              </div>
+
+              {fbShipments.length === 0 ? (
+                <p className="text-sm text-neutral-500 py-4">
+                  Aucun colis Firebase pour le moment.
+                </p>
+              ) : (
+                fbShipments.map((shp) => (
+                  <div
+                    key={shp.trackingCode}
+                    className="border border-neutral-200 bg-white p-5 space-y-4"
+                  >
+                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                      <div className="space-y-1">
+                        <p className="font-mono text-xs text-neutral-600 flex items-center gap-2 flex-wrap">
+                          <span className="font-bold text-[#0A0A0A]">{shp.trackingCode}</span>
+                          <span>· {shp.orderId}</span>
+                          <span
+                            className={`px-2 py-0.5 text-[10px] font-bold uppercase ${
+                              shp.adminValidated
+                                ? 'bg-emerald-100 text-[#065F46]'
+                                : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {shp.adminValidated ? 'Validé' : 'En attente de validation'}
+                          </span>
+                        </p>
+                        <p className="text-sm font-bold">
+                          {shp.city} {shp.commune ? `(${shp.commune})` : ''} · {shp.itemCount} article(s) ·{' '}
+                          {formatPrice(shp.totalFcfa, 'FCFA')}
+                        </p>
+                        {typeof shp.courierLat === 'number' && typeof shp.courierLng === 'number' && (
+                          <p className="text-[11px] font-mono text-[#1F4FD8]">
+                            GPS livreur : {shp.courierLat.toFixed(5)}, {shp.courierLng.toFixed(5)}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {!shp.adminValidated && (
+                          <Button
+                            size="sm"
+                            onClick={() => void handleShipmentUpdate(shp, 'payee', true)}
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            <span>Valider le colis</span>
+                          </Button>
+                        )}
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => void handleShipmentUpdate(shp, 'expediee', true, true)}
+                        >
+                          <Crosshair className="h-3.5 w-3.5" />
+                          <span>Partager GPS livreur</span>
+                        </Button>
+                        <select
+                          value={shp.status}
+                          onChange={(e) =>
+                            void handleShipmentUpdate(
+                              shp,
+                              e.target.value as OrderStatus,
+                              e.target.value !== 'en_attente' && e.target.value !== 'annulee'
+                                ? true
+                                : shp.adminValidated
+                            )
+                          }
+                          className="h-9 px-2.5 border border-neutral-300 bg-white text-xs font-bold uppercase"
+                        >
+                          <option value="en_attente">En attente</option>
+                          <option value="payee">Validée / Payée</option>
+                          <option value="expediee">Expédiée</option>
+                          <option value="livree">Livrée</option>
+                          <option value="annulee">Annulée</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <Input
+                        value={courierNotes[shp.trackingCode] ?? shp.statusNote ?? ''}
+                        onChange={(e) =>
+                          setCourierNotes((p) => ({ ...p, [shp.trackingCode]: e.target.value }))
+                        }
+                        placeholder="Note client (ex : Livreur en route...)"
+                        className="sm:col-span-2 h-9 text-xs"
+                      />
+                      <Input
+                        type="number"
+                        min={0}
+                        value={courierEta[shp.trackingCode] ?? (shp.etaMinutes ? String(shp.etaMinutes) : '')}
+                        onChange={(e) =>
+                          setCourierEta((p) => ({ ...p, [shp.trackingCode]: e.target.value }))
+                        }
+                        placeholder="ETA (min)"
+                        className="h-9 text-xs"
+                      />
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+
           {orders.map((ord) => (
             <div
               key={ord.id}

@@ -1,6 +1,12 @@
 'use client';
 
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import {
+  auth,
+  isFirebaseAdminUser,
+  markFirebaseNotificationsRead,
+  subscribeFirebaseNotifications,
+} from './firebase';
 import { useStore } from './store-context';
 import type { LiveDemandNotification, LiveDemandSnapshot } from './realtime-hub';
 
@@ -9,6 +15,8 @@ interface RealtimeContextValue {
   notifications: LiveDemandNotification[];
   unreadCount: number;
   wsConnected: boolean;
+  firestoreLive: boolean;
+  realtimeLive: boolean;
   markNotificationsRead: () => void;
   sendDemandPing: (label: string, lat?: number, lng?: number) => Promise<void>;
 }
@@ -32,6 +40,8 @@ const RealtimeContext = createContext<RealtimeContextValue>({
   notifications: [],
   unreadCount: 0,
   wsConnected: false,
+  firestoreLive: false,
+  realtimeLive: false,
   markNotificationsRead: () => {},
   sendDemandPing: async () => {},
 });
@@ -41,27 +51,89 @@ export function useRealtime() {
 }
 
 export function RealtimeProvider({ children }: { children: React.ReactNode }) {
-  const { refreshProducts } = useStore();
+  const { refreshProducts, user, authProvider } = useStore();
   const [demand, setDemand] = useState<LiveDemandSnapshot>(DEFAULT_DEMAND);
-  const [notifications, setNotifications] = useState<LiveDemandNotification[]>([]);
-  const [unreadCount, setUnreadCount] = useState(0);
+  const [wsNotifications, setWsNotifications] = useState<LiveDemandNotification[]>([]);
+  const [fbNotifications, setFbNotifications] = useState<LiveDemandNotification[]>([]);
+  const [fbUnreadIds, setFbUnreadIds] = useState<string[]>([]);
+  const [wsUnreadCount, setWsUnreadCount] = useState(0);
   const [wsConnected, setWsConnected] = useState(false);
+  const [firestoreLive, setFirestoreLive] = useState(false);
 
   const wsRef = useRef<WebSocket | null>(null);
   const seenIdsRef = useRef<Set<string>>(new Set());
   const refreshProductsRef = useRef(refreshProducts);
 
+  const activeUserId = user?.id || '';
+  const activeFbUid =
+    authProvider === 'firebase' && auth.currentUser?.emailVerified
+      ? auth.currentUser.uid
+      : '';
+
   useEffect(() => {
     refreshProductsRef.current = refreshProducts;
   });
 
-  const appendNotificationIdempotent = useCallback((n?: LiveDemandNotification) => {
-    if (!n || !n.id || seenIdsRef.current.has(n.id)) return;
+  // Reset all notification state cleanly whenever the signed-in account changes
+  useEffect(() => {
+    seenIdsRef.current = new Set();
+    Promise.resolve().then(() => {
+      setWsNotifications([]);
+      setFbNotifications([]);
+      setFbUnreadIds([]);
+      setWsUnreadCount(0);
+      if (!activeFbUid) {
+        setFirestoreLive(false);
+      }
+    });
+  }, [activeUserId, activeFbUid]);
+
+  // Real-time per-account Firestore notifications stream (works over persistent WebSocket/HTTP2 on Cloudflare)
+  useEffect(() => {
+    if (!activeFbUid) return;
+    const unsub = subscribeFirebaseNotifications(
+      activeFbUid,
+      (items) => {
+        setFbNotifications(
+          items.map((it) => ({
+            id: it.id,
+            type:
+              it.type === 'order_created'
+                ? 'order:created'
+                : it.type === 'order_validated' || it.type === 'order_status'
+                  ? 'order:status_updated'
+                  : 'catalog:updated',
+            message: it.message,
+            orderId: it.orderId,
+            trackingCode: it.trackingCode,
+            createdAt: it.createdAt,
+          }))
+        );
+        setFbUnreadIds(items.filter((it) => !it.read).map((it) => it.id));
+      },
+      () => {
+        setFirestoreLive(true);
+      }
+    );
+    return () => {
+      unsub();
+    };
+  }, [activeFbUid]);
+
+  const appendAdminNotificationIdempotent = useCallback((n?: LiveDemandNotification) => {
+    // Never leak another customer's order event into a non-admin account's bell
+    if (!n || !n.id) return;
+    const isAdmin = isFirebaseAdminUser();
+    if ((n.type === 'order:created' || n.type === 'order:status_updated') && !isAdmin) {
+      return;
+    }
+    if (seenIdsRef.current.has(n.id)) return;
     seenIdsRef.current.add(n.id);
-    setNotifications((prev) => [n, ...prev].slice(0, 15));
-    setUnreadCount((c) => c + 1);
+    setWsNotifications((prev) => [n, ...prev].slice(0, 15));
+    setWsUnreadCount((c) => c + 1);
   }, []);
 
+  // Optional native WebSocket (/api/ws) + live demand snapshot sync
   useEffect(() => {
     let closed = false;
     let reconnectTimer: number | null = null;
@@ -69,6 +141,12 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
     let attempt = 0;
     let openedOnce = false;
     let serverSupportsWs: boolean | null = null;
+
+    const filterVisibleNotifications = (list: LiveDemandNotification[]) => {
+      const isAdmin = isFirebaseAdminUser();
+      if (isAdmin) return list;
+      return list.filter((n) => n.type === 'catalog:updated');
+    };
 
     const startHttpFallbackPolling = () => {
       if (httpPollTimer || closed) return;
@@ -86,16 +164,14 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
               if (closed || !data) return;
               if (data.demand) setDemand(data.demand);
               if (Array.isArray(data.notifications)) {
-                for (const n of data.notifications) {
-                  appendNotificationIdempotent(n);
+                for (const n of filterVisibleNotifications(data.notifications)) {
+                  appendAdminNotificationIdempotent(n);
                 }
               }
             }
           )
-          .catch(() => {
-            // Ignore transient polling failure
-          });
-      }, 15000);
+          .catch(() => {});
+      }, 20000);
     };
 
     const connect = () => {
@@ -131,14 +207,15 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
             }
 
             if (msg.type === 'sync:init' && Array.isArray(msg.notifications)) {
-              for (const n of msg.notifications) {
+              const filtered = filterVisibleNotifications(msg.notifications);
+              for (const n of filtered) {
                 seenIdsRef.current.add(n.id);
               }
-              setNotifications(msg.notifications);
+              setWsNotifications(filtered);
             }
 
             if (msg.notification) {
-              appendNotificationIdempotent(msg.notification);
+              appendAdminNotificationIdempotent(msg.notification);
             }
 
             if (msg.type === 'catalog:updated') {
@@ -156,12 +233,7 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
           wsRef.current = null;
           if (closed) return;
 
-          if (!openedOnce && serverSupportsWs === false) {
-            startHttpFallbackPolling();
-            return;
-          }
-
-          if (!openedOnce && attempt >= 1) {
+          if (!openedOnce && (serverSupportsWs === false || attempt >= 1)) {
             startHttpFallbackPolling();
             return;
           }
@@ -195,10 +267,11 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
             serverSupportsWs = Boolean(data.demand.wsActive);
           }
           if (Array.isArray(data?.notifications)) {
-            for (const n of data.notifications) {
+            const filtered = filterVisibleNotifications(data.notifications);
+            for (const n of filtered) {
               seenIdsRef.current.add(n.id);
             }
-            setNotifications(data.notifications);
+            setWsNotifications(filtered);
           }
           if (serverSupportsWs === false) {
             startHttpFallbackPolling();
@@ -218,52 +291,67 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
       wsRef.current?.close();
       wsRef.current = null;
     };
-  }, [appendNotificationIdempotent]);
+  }, [appendAdminNotificationIdempotent, activeUserId]);
 
   const markNotificationsRead = useCallback(() => {
-    setUnreadCount(0);
-  }, []);
-
-  const sendDemandPing = useCallback(async (label: string, lat?: number, lng?: number) => {
-    const ws = wsRef.current;
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(
-        JSON.stringify({
-          type: 'demand:request',
-          label,
-          lat,
-          lng,
-        })
-      );
-      return;
+    setWsUnreadCount(0);
+    if (activeFbUid && fbUnreadIds.length > 0) {
+      void markFirebaseNotificationsRead(activeFbUid, fbUnreadIds);
+      setFbUnreadIds([]);
     }
+  }, [activeFbUid, fbUnreadIds]);
 
-    try {
-      const res = await fetch('/api/realtime', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'demand_request', label, lat, lng }),
-      });
-      if (res.ok) {
-        const data = (await res.json()) as {
-          demand?: LiveDemandSnapshot;
-          notification?: LiveDemandNotification;
-        };
-        if (data.demand) setDemand(data.demand);
-        if (data.notification) appendNotificationIdempotent(data.notification);
+  const sendDemandPing = useCallback(
+    async (label: string, lat?: number, lng?: number) => {
+      const ws = wsRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'demand:request', label, lat, lng }));
+        return;
       }
-    } catch {
-      // Ignore network error
+
+      try {
+        const res = await fetch('/api/realtime', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'demand_request', label, lat, lng }),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as { demand?: LiveDemandSnapshot };
+          if (data.demand) setDemand(data.demand);
+        }
+      } catch {
+        // Ignore network error
+      }
+    },
+    []
+  );
+
+  // Merge private Firebase account notifications first, then strictly scoped WS/admin events
+  const mergedNotifications = React.useMemo(() => {
+    const map = new Map<string, LiveDemandNotification>();
+    for (const n of fbNotifications) {
+      map.set(n.id, n);
     }
-  }, [appendNotificationIdempotent]);
+    for (const n of wsNotifications) {
+      if (!map.has(n.id)) map.set(n.id, n);
+    }
+    return Array.from(map.values())
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      .slice(0, 15);
+  }, [fbNotifications, wsNotifications]);
+
+  const unreadCount = fbUnreadIds.length + wsUnreadCount;
+  const realtimeLive = wsConnected || firestoreLive;
 
   return (
     <RealtimeContext.Provider
       value={{
         demand,
-        notifications,
+        notifications: mergedNotifications,
         unreadCount,
         wsConnected,
+        firestoreLive,
+        realtimeLive,
         markNotificationsRead,
         sendDemandPing,
       }}
