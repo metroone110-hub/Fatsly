@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { FatslyLogo } from './FatslyLogo';
+import { PWAInstallButton } from './PWAInstall';
 import { firebaseLogOut } from '@/lib/firebase';
 import { useRealtime } from '@/lib/realtime-client';
 import { useStore } from '@/lib/store-context';
@@ -181,6 +182,7 @@ export function Header() {
 
           {/* Right: Actions */}
           <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 relative">
+            <PWAInstallButton variant="header" className="mr-1" />
             <button
               onClick={() => setSearchOpen(true)}
               aria-label={t.nav.search}
@@ -719,6 +721,7 @@ export function Header() {
                 </Link>
               ))}
               <div className="pt-5 space-y-3">
+                <PWAInstallButton variant="menu" />
                 <Link
                   href="/suivi"
                   onClick={() => setMobileMenuOpen(false)}

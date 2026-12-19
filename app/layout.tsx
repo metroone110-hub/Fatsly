@@ -1,4 +1,4 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import { Toaster } from 'sonner';
 import './globals.css';
 import { StoreProvider } from '@/lib/store-context';
@@ -12,7 +12,14 @@ import { CookieBanner } from '@/components/CookieBanner';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { FatslyPreloader } from '@/components/FatslyPreloader';
 import { GoogleMapsProvider } from '@/components/GoogleMapsWrapper';
+import { PWACompanion } from '@/components/PWAInstall';
 import { RealtimeProvider } from '@/lib/realtime-client';
+
+export const viewport: Viewport = {
+  themeColor: '#0A0A0A',
+  width: 'device-width',
+  initialScale: 1,
+};
 
 export const metadata: Metadata = {
   title: {
@@ -33,6 +40,20 @@ export const metadata: Metadata = {
     title: 'FATSLY — Collection Zodiaque Streetwear',
     description:
       'Douze signes. Une identité. Coton épais, coupe oversize.',
+  },
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'black-translucent',
+    title: 'FATSLY',
+  },
+  icons: {
+    icon: [
+      { url: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' },
+      { url: '/pwa-512x512.png', sizes: '512x512', type: 'image/png' },
+    ],
+    apple: [
+      { url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' },
+    ],
   },
 };
 
@@ -65,6 +86,7 @@ export default function RootLayout({
                   <CartDrawer />
                   <SearchOverlay />
                   <CookieBanner />
+                  <PWACompanion />
                   <Toaster position="bottom-right" richColors mobileOffset={{ bottom: 68 }} />
                 </SmoothScrollProvider>
               </GoogleMapsProvider>

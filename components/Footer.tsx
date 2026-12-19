@@ -4,6 +4,7 @@ import React from 'react';
 import Link from 'next/link';
 import { FatslyLogo } from './FatslyLogo';
 import { FooterPaymentStrip } from './PaymentLogos';
+import { PWAInstallButton } from './PWAInstall';
 import { ZODIAC_SIGNS } from '@/lib/zodiac-data';
 import { useStore } from '@/lib/store-context';
 import { getT } from '@/lib/i18n';
@@ -42,6 +43,9 @@ export function Footer() {
               <Link href="/admin" className="text-neutral-500 hover:text-white transition-colors">
                 Admin
               </Link>
+            </div>
+            <div className="pt-2">
+              <PWAInstallButton variant="footer" />
             </div>
           </div>
 
