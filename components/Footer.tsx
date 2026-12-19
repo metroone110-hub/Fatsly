@@ -13,7 +13,7 @@ export function Footer() {
   const t = getT(locale);
 
   return (
-    <footer className="relative z-20 bg-[#0A0A0A] text-white pt-16 pb-24 md:pb-12 border-t border-neutral-800">
+    <footer className="bg-[#0A0A0A] text-white pt-16 pb-24 md:pb-12 border-t border-neutral-800">
       <div className="max-w-[1440px] mx-auto px-5 sm:px-8 lg:px-10">
         <div className="grid grid-cols-1 md:grid-cols-12 gap-10 pb-14 border-b border-neutral-800">
           {/* Brand Column */}
