@@ -1,5 +1,5 @@
-import { HomeSections } from '@/components/HomeSections';
+import { ZodiacStoryExperience } from '@/components/story/ZodiacStoryExperience';
 
 export default function HomePage() {
-  return <HomeSections />;
+  return <ZodiacStoryExperience />;
 }
